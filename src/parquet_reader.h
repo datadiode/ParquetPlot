@@ -34,7 +34,7 @@ class ParquetReader
 public:
     // Pseudo column name for an x-axis synthesized from the "Time" and "clkInUs"
     // metadata entries (embedded key-value metadata or a .metadata sidecar file).
-    static constexpr const char *kMetadataTimeColumn = "<metadata time [us]>";
+    static constexpr const char kMetadataTimeColumn[] = "<metadata time [us]>";
     static bool hasMetadataTime(const std::string &filename);
     // Returns the file's key-value metadata, followed by the content of a .metadata
     // sidecar file (if any) under the key "<sidecar>".

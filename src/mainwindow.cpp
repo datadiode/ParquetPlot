@@ -135,6 +135,11 @@ private:
 
 namespace
 {
+bool assumeTimestampXColumn(const QString& x_column_name)
+{
+    return x_column_name == QLatin1String(ParquetReader::kMetadataTimeColumn) || x_column_name == QLatin1String("Timestamp");
+}
+
 // Formats microseconds since 1970-01-01 UTC as ISO 8601 with fractional seconds.
 QString isoFromMicroseconds(double value)
 {
@@ -860,7 +865,7 @@ void MainWindow::reopenColumnDialog()
         selectColumnsForFile(current_file_path, true);
 }
 
-void MainWindow::selectColumnsForFile(const QString &filename, bool preserve_view)
+bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_view, const char* preferred_x_column)
 {
     try
     {
@@ -868,6 +873,11 @@ void MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
         if (column_names.empty())
         {
             throw std::runtime_error("The parquet file has no columns");
+        }
+
+        if (preferred_x_column && column_names.front() == preferred_x_column)
+        {
+            return true;
         }
 
         QDialog column_dialog(this);
@@ -1241,7 +1251,7 @@ void MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
         dialog_layout->addWidget(buttons);
 
         if (column_dialog.exec() != QDialog::Accepted)
-            return;
+            return false;
 
         const QString selected_x_column = x_combo->currentText();
         QStringList selected_target_names;
@@ -1316,6 +1326,7 @@ void MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
         qWarning() << "Error reading file:" << e.what();
         QMessageBox::critical(this, preserve_view ? "Select Columns" : "Open Parquet File", e.what());
     }
+    return false;
 }
 
 void MainWindow::populateSignalTree(const std::vector<std::string> &column_names)
@@ -1449,20 +1460,27 @@ void MainWindow::openDroppedParquetFile(const QString &filename)
 {
     try
     {
+        const std::string path = filename.toStdString();
+        if (ParquetReader::hasMetadataTime(path))
+        {
+            x_column_name = QString::fromUtf8(ParquetReader::kMetadataTimeColumn);
+        }
+        else if (selectColumnsForFile(filename, false, "Timestamp"))
+        {
+            x_column_name = "Timestamp";
+        }
+        else
+        {
+            return;
+        }
+
         QApplication::setOverrideCursor(Qt::WaitCursor);
         QScopeGuard restoreOverrideCursor(QApplication::restoreOverrideCursor);
 
-        const std::string path = filename.toStdString();
-        if (!ParquetReader::hasMetadataTime(path))
-        {
-            selectColumnsForFile(filename, false);
-            return;
-        }
         const std::vector<std::string> column_names = ParquetReader::columnNames(path);
         std::shared_ptr<ParquetData> data =
-            ParquetReader::read(path, ParquetReader::kMetadataTimeColumn, {}, {});
+            ParquetReader::read(path, x_column_name.toStdString(), {}, {});
 
-        x_column_name = QString::fromUtf8(ParquetReader::kMetadataTimeColumn);
         signal_column_names.clear();
         trigger_column_names.clear();
         signal_settings.clear();
@@ -1748,7 +1766,7 @@ void MainWindow::setupPanels()
         QCPAxis *x_axis = rect->axis(QCPAxis::atBottom);
         x_axis->setTickLabels(i == panel_settings.size() - 1);
         x_axis->setLabel(i == panel_settings.size() - 1 ? x_column_name : QString());
-        if (x_column_name == QString::fromUtf8(ParquetReader::kMetadataTimeColumn))
+        if (assumeTimestampXColumn(x_column_name))
             x_axis->setTicker(QSharedPointer<IsoMicrosecondTicker>::create());
         else
             x_axis->setTicker(QSharedPointer<QCPAxisTicker>::create());
@@ -1908,7 +1926,7 @@ void MainWindow::setupPlot(const std::shared_ptr<ParquetData> &data, bool preser
 
 QString MainWindow::formatXValue(double x) const
 {
-    if (x_column_name == QString::fromUtf8(ParquetReader::kMetadataTimeColumn))
+    if (assumeTimestampXColumn(x_column_name))
         return isoFromMicroseconds(x);
     return QString::number(x, 'g', 15);
 }
@@ -2053,7 +2071,7 @@ void MainWindow::updateSignalTable()
             cells[3] = formatXValue(x[last]);
             cells[4] = number(scaled(values[last]));
             const double key_diff = x[last] - x[first];
-            cells[5] = x_column_name == QString::fromUtf8(ParquetReader::kMetadataTimeColumn)
+            cells[5] = assumeTimestampXColumn(x_column_name)
                            ? QString("%1 µs").arg(QString::number(key_diff, 'f', 3))
                            : QString::number(key_diff, 'g', 15);
             cells[6] = number(scaled(values[last]) - scaled(values[first]));

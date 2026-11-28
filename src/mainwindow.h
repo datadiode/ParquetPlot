@@ -208,7 +208,7 @@ private:
     void setupUI();
     void setupToolbar();
     void showTable(bool from_current_x);
-    void selectColumnsForFile(const QString &filename, bool preserve_view);
+    bool selectColumnsForFile(const QString &filename, bool preserve_view, const char *preferred_x_column = nullptr);
     void setupPlot(const std::shared_ptr<ParquetData> &data, bool preserve_view);
     void setupPanels();
     void fitPanelRanges();
