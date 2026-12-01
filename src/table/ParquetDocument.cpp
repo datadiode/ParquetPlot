@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <limits>
 
 namespace
 {
@@ -415,20 +416,42 @@ bool ParquetDocument::queryPage(const RowFilter &filter, qsizetype limit, qsizet
     for (int c = 0; c < columnCount; ++c)
         cursors[c].column = table_->column(c).get();
 
-    nextPage.rows.reserve(last - first);
+    const size_t rows = static_cast<size_t>(last - first);
+    auto data = std::make_shared<ParquetData>();
+    data->raw_idx.reserve(rows);
     for (qsizetype i = first; i < last; ++i)
+        data->raw_idx.push_back(static_cast<double>(filtered_ ? cachedRows_[i] : static_cast<int64_t>(i)));
+    data->signal_values.resize(columnCount);
+    nextPage.texts.resize(columnCount);
+    nextPage.kinds.resize(columnCount);
+    for (int c = 0; c < columnCount; ++c)
     {
-        const int64_t row = filtered_ ? cachedRows_[i] : static_cast<int64_t>(i);
-        QVector<CellString> values;
-        values.reserve(columnCount);
-        for (int c = 0; c < columnCount; ++c)
+        const arrow::Type::type id = table_->column(c)->type()->id();
+        const CellKind kind = id == arrow::Type::BOOL ? CellKind::Boolean
+                            : arrow::is_integer(id)   ? CellKind::Integer
+                            : arrow::is_floating(id) && id != arrow::Type::HALF_FLOAT ? CellKind::Floating
+                                                      : CellKind::Text;
+        nextPage.kinds[c] = kind;
+        if (kind == CellKind::Text)
+            nextPage.texts[c].reserve(static_cast<qsizetype>(rows));
+        else
+            data->signal_values[c].reserve(rows);
+        for (double source_row : data->raw_idx)
         {
             int64_t local = 0;
-            const arrow::Array *array = cursors[c].seek(row, &local);
-            values.push_back(array ? CellString(cellText(*array, local)) : CellString("NULL"));
+            const arrow::Array *array = cursors[c].seek(static_cast<int64_t>(source_row), &local);
+            if (kind == CellKind::Text)
+            {
+                nextPage.texts[c].push_back(array ? CellString(cellText(*array, local)) : CellString("NULL"));
+                continue;
+            }
+            double value = std::numeric_limits<double>::quiet_NaN();
+            if (array && !array->IsNull(local))
+                numericValue(*array, local, &value);
+            data->signal_values[c].push_back(value);
         }
-        nextPage.rows.push_back(std::move(values));
     }
+    nextPage.data = std::move(data);
 
     *page = std::move(nextPage);
     return true;

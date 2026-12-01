@@ -20,6 +20,7 @@ class Table;
 }
 
 using CellString = PuqiAR::LibString::String;
+struct ParquetData;
 
 struct ColumnInfo
 {
@@ -27,10 +28,22 @@ struct ColumnInfo
     QString type;
 };
 
+enum class CellKind
+{
+    Integer,
+    Floating,
+    Boolean,
+    Text
+};
+
+// Column-wise page content: numeric columns live in data->signal_values (NaN for NULL),
+// data->raw_idx holds the source row numbers. Only non-numeric columns are kept as text.
 struct QueryPage
 {
     QStringList columns;
-    QVector<QVector<CellString>> rows;
+    QVector<CellKind> kinds;
+    std::shared_ptr<ParquetData> data;
+    QVector<QVector<CellString>> texts;
 };
 
 class ParquetDocument final : public QObject

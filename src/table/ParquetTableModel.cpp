@@ -3,6 +3,10 @@
 
 #include "ParquetTableModel.h"
 
+#include "parquet_reader.h"
+
+#include <cmath>
+
 ParquetTableModel::ParquetTableModel(QObject *parent)
     : QAbstractTableModel(parent)
 {
@@ -10,12 +14,12 @@ ParquetTableModel::ParquetTableModel(QObject *parent)
 
 int ParquetTableModel::rowCount(const QModelIndex &parent) const
 {
-    return parent.isValid() ? 0 : rows_.size();
+    return parent.isValid() || !page_.data ? 0 : static_cast<int>(page_.data->raw_idx.size());
 }
 
 int ParquetTableModel::columnCount(const QModelIndex &parent) const
 {
-    return parent.isValid() ? 0 : columns_.size();
+    return parent.isValid() ? 0 : page_.columns.size();
 }
 
 QVariant ParquetTableModel::data(const QModelIndex &index, int role) const
@@ -25,18 +29,33 @@ QVariant ParquetTableModel::data(const QModelIndex &index, int role) const
         return {};
     }
 
-    if (index.row() < 0 || index.row() >= rows_.size())
+    if (index.row() < 0 || index.row() >= rowCount() ||
+        index.column() < 0 || index.column() >= page_.kinds.size())
     {
         return {};
     }
 
-    const auto &row = rows_.at(index.row());
-    if (index.column() < 0 || index.column() >= row.size())
+    const int column = index.column();
+    const CellKind kind = page_.kinds.at(column);
+    if (kind == CellKind::Text)
     {
-        return {};
+        return QString::fromStdString(page_.texts.at(column).at(index.row()).toStdString());
     }
 
-    return QString::fromStdString(row.at(index.column()).toStdString());
+    const double value = page_.data->signal_values[column][index.row()];
+    if (std::isnan(value))
+    {
+        return QStringLiteral("NULL");
+    }
+    switch (kind)
+    {
+    case CellKind::Boolean:
+        return value != 0.0 ? QStringLiteral("true") : QStringLiteral("false");
+    case CellKind::Integer:
+        return QString::number(static_cast<qint64>(value));
+    default:
+        return QString::number(value, 'f', 6);
+    }
 }
 
 QVariant ParquetTableModel::headerData(int section, Qt::Orientation orientation, int role) const
@@ -48,9 +67,9 @@ QVariant ParquetTableModel::headerData(int section, Qt::Orientation orientation,
 
     if (orientation == Qt::Horizontal)
     {
-        if (section >= 0 && section < columns_.size())
+        if (section >= 0 && section < page_.columns.size())
         {
-            return columns_.at(section);
+            return page_.columns.at(section);
         }
         return {};
     }
@@ -58,11 +77,10 @@ QVariant ParquetTableModel::headerData(int section, Qt::Orientation orientation,
     return absoluteOffset_ + section + 1;
 }
 
-void ParquetTableModel::setResult(QStringList columns, QVector<QVector<CellString>> rows, qsizetype absoluteOffset)
+void ParquetTableModel::setResult(QueryPage page, qsizetype absoluteOffset)
 {
     beginResetModel();
-    columns_ = std::move(columns);
-    rows_ = std::move(rows);
+    page_ = std::move(page);
     absoluteOffset_ = absoluteOffset;
     endResetModel();
 }
@@ -70,8 +88,7 @@ void ParquetTableModel::setResult(QStringList columns, QVector<QVector<CellStrin
 void ParquetTableModel::clear()
 {
     beginResetModel();
-    columns_.clear();
-    rows_.clear();
+    page_ = QueryPage{};
     absoluteOffset_ = 0;
     endResetModel();
 }

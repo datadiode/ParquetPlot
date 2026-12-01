@@ -176,7 +176,7 @@ FileTab::FileTab(QString filePath, QWidget *parent)
     pageSize_->setSingleStep(500);
     pageSize_->setSpecialValueText(tr("All (-1)"));
     pageSize_->setToolTip(tr("Rows per page. Type -1 to show every matching row."));
-    pageSize_->setValue(1000);
+    pageSize_->setValue(10000);
     connect(pageSize_, &QSpinBox::valueChanged, this, [this]()
             {
         if (pageSize_->value() == 0) {
@@ -315,8 +315,8 @@ bool FileTab::reload()
         return false;
     }
 
-    currentPageRows_ = page.rows.size();
-    model_->setResult(std::move(page.columns), std::move(page.rows), limit < 0 ? 0 : offset_);
+    model_->setResult(std::move(page), limit < 0 ? 0 : offset_);
+    currentPageRows_ = model_->rowCount();
     //table_->resizeColumnsToContents(); // too expensive
     updatePageControls(filteredRows);
     return true;
