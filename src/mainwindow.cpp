@@ -1701,18 +1701,31 @@ void MainWindow::serveBrowserFile(const QString &path)
                     socket->setProperty("request", request);
                     if (!request.contains("\r\n\r\n"))
                         return;
-                    socket->write(browser_response);
+                    if (request.startsWith("GET /favicon.ico "))
+                    {
+                        QFile file(":/resources/io.github.selimct.ParquetPlot.svg");
+                        file.open(QIODevice::ReadOnly);
+                        QByteArray blob = file.readAll();
+                        blob.prepend("HTTP/1.1 200 OK\r\n"
+                                     "Content-Type: image/svg+xml\r\n"
+                                     "Content-Length: " + QByteArray::number(blob.size()) + "\r\n\r\n");
+                        socket->write(blob);
+                    }
+                    else
+                    {
+                        socket->write(browser_response);
+                    }
                     socket->disconnectFromHost();
                 });
             }
         });
     }
-    if (!browser_server->isListening() && !browser_server->listen(QHostAddress::LocalHost, 8080))
+    if (!browser_server->isListening() && !browser_server->listen(QHostAddress::LocalHost, 0))
     {
         QMessageBox::critical(this, "Show in Browser", "Could not listen on port 8080:\n" + browser_server->errorString());
         return;
     }
-    QDesktopServices::openUrl(QUrl("http://localhost:8080/"));
+    QDesktopServices::openUrl(QUrl(QString("http://localhost:%1/").arg(browser_server->serverPort())));
 }
 
 std::vector<double> MainWindow::evaluateFormulaSignal(const QString &name, size_t row_count)

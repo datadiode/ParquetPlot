@@ -125,7 +125,7 @@ if(WIN32)
                 --no-system-dxc-compiler
                 --no-opengl-sw
                 --no-quick-import
-                --skip-plugin-types generic,networkinformation,tls,imageformats,qmltooling
+                --skip-plugin-types generic,networkinformation,tls,imageformats,qmltooling,platforminputcontexts
                 --dir "${CMAKE_BINARY_DIR}/$<CONFIG>/bin"
                 $<TARGET_FILE:${PROJECT_NAME}>
         COMMAND ${CMAKE_COMMAND} -E copy
