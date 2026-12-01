@@ -20,7 +20,7 @@ foreach(OUTPUTCONFIG ${CMAKE_CONFIGURATION_TYPES})
     set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY_${OUTPUTCONFIG} ${CMAKE_BINARY_DIR}/$<CONFIG>/lib)
 endforeach()
 
-find_package(Qt6 COMPONENTS Core Gui Widgets PrintSupport Qml REQUIRED)
+find_package(Qt6 COMPONENTS Core Gui Widgets PrintSupport Qml Network REQUIRED)
 # Arrow probes optional CMake configs before falling back to pkg-config.
 # Keep those probes quiet; REQUIRED still reports genuinely missing dependencies.
 
@@ -116,11 +116,6 @@ qt_add_resources(${PROJECT_NAME} "resources" FILES "resources/io.github.selimct.
 target_compile_definitions(${PROJECT_NAME} PRIVATE VERSION_STRING="${GITVERSIONDETECT_VERSION}")
 
 if(WIN32)
-    CPMAddPackage(
-        NAME Updated-Portable-Ncat-exe
-        URL https://github.com/Dkwizard01/Updated-Portable-Ncat-exe/archive/refs/tags/Ncat.tar.gz
-        URL_HASH SHA512=308c4912806dc99e8529c0bbc225dea7d018a7cf69709623cdcc4da00aa0dc4137fa9a78a6aac3bf12cec931177d396b5311df09659e559862e385957ceb4633
-        DOWNLOAD_ONLY)
     add_custom_command(
         TARGET ${PROJECT_NAME} POST_BUILD
         COMMAND Qt6::windeployqt
@@ -135,7 +130,9 @@ if(WIN32)
                 $<TARGET_FILE:${PROJECT_NAME}>
         COMMAND ${CMAKE_COMMAND} -E copy
                 "${CMAKE_SOURCE_DIR}/LICENSE"
-                "${CPM_PACKAGE_Updated-Portable-Ncat-exe_SOURCE_DIR}/ncat.exe"
+                "${CMAKE_SOURCE_DIR}/example.formula"
+                "${CMAKE_SOURCE_DIR}/clipboard.browser"
+                "${CMAKE_SOURCE_DIR}/FFT.browser"
                 "${CMAKE_BINARY_DIR}/$<CONFIG>/bin")
 endif()
 
@@ -146,6 +143,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     Qt6::Widgets
     Qt6::PrintSupport
     Qt6::Qml
+    Qt6::Network
     arrow_static
     parquet_static
     ${ARROW_TARGETS}
@@ -164,7 +162,7 @@ if(PARQUETPLOT_BUILD_TESTS)
         tests/mainwindow_test.cpp
         src/mainwindow.cpp src/mainwindow.h)
     target_include_directories(parquetplot_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-    target_link_libraries(parquetplot_tests PRIVATE parquetplot_table Qt6::Test Qt6::Widgets Qt6::PrintSupport arrow_static parquet_static ${QCUSTOMPLOT_TARGET})
+    target_link_libraries(parquetplot_tests PRIVATE parquetplot_table Qt6::Test Qt6::Widgets Qt6::PrintSupport Qt6::Network arrow_static parquet_static ${QCUSTOMPLOT_TARGET})
     add_test(NAME plot_panels COMMAND parquetplot_tests)
     set(PARQUETPLOT_TEST_PLATFORM "offscreen" CACHE STRING "Qt platform plugin for interaction tests (use xcb with xvfb-run on Linux)")
     set_tests_properties(plot_panels PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=${PARQUETPLOT_TEST_PLATFORM}" TIMEOUT 30)

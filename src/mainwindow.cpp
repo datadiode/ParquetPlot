@@ -57,7 +57,8 @@
 #include <QStackedWidget>
 #include <QMenu>
 #include <algorithm>
-#include <QProcess>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QDesktopServices>
 #include <QRegularExpression>
 #include <QTimer>
@@ -1684,24 +1685,34 @@ void MainWindow::serveBrowserFile(const QString &path)
 {
     if (!browser_files.contains(path))
         return;
-    if (browser_server)
+    browser_response = expandServerSideIncludes(browser_files.value(path), path, 0).toUtf8();
+    if (!browser_server)
     {
-        browser_server->kill();
-        browser_server->waitForFinished(1000);
-        delete browser_server;
+        browser_server = new QTcpServer(this);
+        connect(browser_server, &QTcpServer::newConnection, this, [this]
+        {
+            while (QTcpSocket *socket = browser_server->nextPendingConnection())
+            {
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                // Answer once the request header is complete; the file carries its own response header.
+                connect(socket, &QTcpSocket::readyRead, socket, [this, socket]
+                {
+                    const QByteArray request = socket->property("request").toByteArray() + socket->readAll();
+                    socket->setProperty("request", request);
+                    if (!request.contains("\r\n\r\n"))
+                        return;
+                    socket->write(browser_response);
+                    socket->disconnectFromHost();
+                });
+            }
+        });
     }
-    browser_server = new QProcess(this);
-    browser_server->setProcessChannelMode(QProcess::ForwardedErrorChannel);
-    browser_server->start("ncat", {"-l", "127.0.0.1", "8080"});
-    if (!browser_server->waitForStarted())
+    if (!browser_server->isListening() && !browser_server->listen(QHostAddress::LocalHost, 8080))
     {
-        QMessageBox::critical(this, "Show in Browser", "Could not start ncat:\n" + browser_server->errorString());
+        QMessageBox::critical(this, "Show in Browser", "Could not listen on port 8080:\n" + browser_server->errorString());
         return;
     }
-    browser_server->write(expandServerSideIncludes(browser_files.value(path), path, 0).toUtf8());
-    browser_server->closeWriteChannel();
-    // Give ncat a moment to bind the port before the browser connects.
-    QTimer::singleShot(300, this, [] { QDesktopServices::openUrl(QUrl("http://localhost:8080/")); });
+    QDesktopServices::openUrl(QUrl("http://localhost:8080/"));
 }
 
 std::vector<double> MainWindow::evaluateFormulaSignal(const QString &name, size_t row_count)

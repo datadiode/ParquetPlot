@@ -129,7 +129,8 @@ private:
     // In-memory copies of dropped .browser files and the name of their x variable.
     QMap<QString, QString> browser_files;
     QMap<QString, QString> browser_x_variables;
-    class QProcess *browser_server = nullptr;
+    class QTcpServer *browser_server = nullptr;
+    QByteArray browser_response;
     void openDroppedBrowserFile(const QString &filename);
     void assignBrowserVariable(const QString &path, const QString &variable, int signal_index);
     void serveBrowserFile(const QString &path);
