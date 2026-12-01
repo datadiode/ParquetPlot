@@ -1579,6 +1579,33 @@ QString toJsonArray(const std::vector<double> &values)
         items.append(std::isfinite(value) ? QString::number(value, 'g', 17) : QString("null"));
     return '[' + items.join(',') + ']';
 }
+
+// Expands <!--#include file="..." --> and <!--#include virtual="..." --> directives,
+// resolving the given locations relative to the including file.
+QString expandServerSideIncludes(const QString &content, const QString &including_path, int depth)
+{
+    static const QRegularExpression pattern(
+        R"re(<!--#include\s+(?:file|virtual)\s*=\s*"([^"]*)"\s*-->)re");
+    QString result;
+    qsizetype last = 0;
+    auto matches = pattern.globalMatch(content);
+    while (matches.hasNext())
+    {
+        const QRegularExpressionMatch match = matches.next();
+        result += QStringView(content).mid(last, match.capturedStart() - last);
+        last = match.capturedEnd();
+        const QString path = QFileInfo(including_path).dir().filePath(match.captured(1));
+        QFile file(path);
+        if (depth >= 16)
+            result += QString("<!-- include nesting too deep: %1 -->").arg(path);
+        else if (!file.open(QIODevice::ReadOnly))
+            result += QString("<!-- include failed: %1 (%2) -->").arg(path, file.errorString());
+        else
+            result += expandServerSideIncludes(QString::fromUtf8(file.readAll()), path, depth + 1);
+    }
+    result += QStringView(content).mid(last);
+    return result;
+}
 }
 
 void MainWindow::openDroppedBrowserFile(const QString &path)
@@ -1671,7 +1698,7 @@ void MainWindow::serveBrowserFile(const QString &path)
         QMessageBox::critical(this, "Show in Browser", "Could not start ncat:\n" + browser_server->errorString());
         return;
     }
-    browser_server->write(browser_files.value(path).toUtf8());
+    browser_server->write(expandServerSideIncludes(browser_files.value(path), path, 0).toUtf8());
     browser_server->closeWriteChannel();
     // Give ncat a moment to bind the port before the browser connects.
     QTimer::singleShot(300, this, [] { QDesktopServices::openUrl(QUrl("http://localhost:8080/")); });
