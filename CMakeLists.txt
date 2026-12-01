@@ -116,6 +116,11 @@ qt_add_resources(${PROJECT_NAME} "resources" FILES "resources/io.github.selimct.
 target_compile_definitions(${PROJECT_NAME} PRIVATE VERSION_STRING="${GITVERSIONDETECT_VERSION}")
 
 if(WIN32)
+    CPMAddPackage(
+        NAME Updated-Portable-Ncat-exe
+        URL https://github.com/Dkwizard01/Updated-Portable-Ncat-exe/archive/refs/tags/Ncat.tar.gz
+        URL_HASH SHA512=308c4912806dc99e8529c0bbc225dea7d018a7cf69709623cdcc4da00aa0dc4137fa9a78a6aac3bf12cec931177d396b5311df09659e559862e385957ceb4633
+        DOWNLOAD_ONLY)
     add_custom_command(
         TARGET ${PROJECT_NAME} POST_BUILD
         COMMAND Qt6::windeployqt
@@ -128,7 +133,10 @@ if(WIN32)
                 --skip-plugin-types generic,networkinformation,tls,imageformats,qmltooling
                 --dir "${CMAKE_BINARY_DIR}/$<CONFIG>/bin"
                 $<TARGET_FILE:${PROJECT_NAME}>
-        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/LICENSE" "${CMAKE_BINARY_DIR}/$<CONFIG>/bin")
+        COMMAND ${CMAKE_COMMAND} -E copy
+                "${CMAKE_SOURCE_DIR}/LICENSE"
+                "${CPM_PACKAGE_Updated-Portable-Ncat-exe_SOURCE_DIR}/ncat.exe"
+                "${CMAKE_BINARY_DIR}/$<CONFIG>/bin")
 endif()
 
 target_link_libraries(${PROJECT_NAME} PRIVATE

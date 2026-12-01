@@ -57,11 +57,18 @@
 #include <QStackedWidget>
 #include <QMenu>
 #include <algorithm>
+#include <QProcess>
+#include <QDesktopServices>
+#include <QRegularExpression>
+#include <QTimer>
 
 namespace
 {
 const char *const kSignalMimeType = "application/x-parquetplot-signals";
 const char *const kLegendMimeType = "application/x-parquetplot-legend-signal";
+// Tree item roles identifying .browser file nodes (root) and their y variables (children).
+constexpr int kBrowserFileRole = Qt::UserRole + 1;
+constexpr int kBrowserVariableRole = Qt::UserRole + 2;
 }
 
 // Tree whose drag payload is the newline-separated list of full column names
@@ -255,7 +262,14 @@ void MainWindow::setupUI()
     signal_tree->setDragEnabled(true);
     signal_tree->setDragDropMode(QAbstractItemView::DragOnly);
     signal_tree->setAcceptDrops(true);
+    signal_tree->setExpandsOnDoubleClick(false);
     signal_tree->viewport()->installEventFilter(this);
+    connect(signal_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item, int)
+    {
+        const QString path = item->data(0, kBrowserFileRole).toString();
+        if (!path.isEmpty())
+            serveBrowserFile(path);
+    });
     signal_tree->setToolTip("Drag signals or groups onto a plot panel to add them.\n"
                             "Drop .parquet files here to open them.");
     plot->setAcceptDrops(true);
@@ -756,7 +770,7 @@ void MainWindow::openFile()
     QString last_directory = settings.value("files/lastParquetDirectory", QDir::homePath()).toString();
 
     QString filename = QFileDialog::getOpenFileName(this, "Open File", last_directory,
-        "Supported files (*.parquet *.parquet.gz *.formula);;Parquet files (*.parquet *.parquet.gz);;Formula files (*.formula)");
+        "Supported files (*.parquet *.parquet.gz *.formula *.browser);;Parquet files (*.parquet *.parquet.gz);;Formula files (*.formula);;Browser files (*.browser)");
     if (filename.isEmpty())
         return;
 
@@ -850,6 +864,10 @@ void MainWindow::openParquetFile(const QString &filename)
     else if (filename.endsWith(".formula", Qt::CaseInsensitive))
     {
         openDroppedFormulaFile(filename);
+    }
+    else if (filename.endsWith(".browser", Qt::CaseInsensitive))
+    {
+        openDroppedBrowserFile(filename);
     }
 }
 
@@ -1334,6 +1352,8 @@ void MainWindow::populateSignalTree(const std::vector<std::string> &column_names
     signal_tree->clear();
     signal_meas_unit.clear();
     formula_signals.clear();
+    browser_files.clear();
+    browser_x_variables.clear();
     js_engine.reset(nullptr);
     try
     {
@@ -1534,6 +1554,127 @@ void MainWindow::openDroppedFormulaFile(const QString& path)
             item->setFlags(item->flags() | Qt::ItemNeverHasChildren);
         }
     }
+}
+
+namespace
+{
+// Returns the extent of the first <script> section of a .browser file.
+QPair<qsizetype, qsizetype> firstScriptSection(const QString &content)
+{
+    const qsizetype open = content.indexOf("<script", 0, Qt::CaseInsensitive);
+    if (open < 0)
+        return {-1, -1};
+    const qsizetype begin = content.indexOf('>', open);
+    const qsizetype end = content.indexOf("</script>", begin, Qt::CaseInsensitive);
+    if (begin < 0 || end < 0)
+        return {-1, -1};
+    return {begin + 1, end};
+}
+
+QString toJsonArray(const std::vector<double> &values)
+{
+    QStringList items;
+    items.reserve(static_cast<qsizetype>(values.size()));
+    for (double value : values)
+        items.append(std::isfinite(value) ? QString::number(value, 'g', 17) : QString("null"));
+    return '[' + items.join(',') + ']';
+}
+}
+
+void MainWindow::openDroppedBrowserFile(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        QMessageBox::critical(this, "Load Browser file", file.errorString());
+        return;
+    }
+    const QString content = QString::fromUtf8(file.readAll());
+    const auto [begin, end] = firstScriptSection(content);
+    if (begin < 0)
+    {
+        QMessageBox::critical(this, "Load Browser file", "No <script> section found in\n" + path);
+        return;
+    }
+    static const QRegularExpression pattern(R"re(\bvar\s+(\w+)\s*=\s*\[\s*"([xy])"\s*\]\s*;)re");
+    QString x_variable;
+    QStringList y_variables;
+    auto matches = pattern.globalMatch(content.mid(begin, end - begin));
+    while (matches.hasNext())
+    {
+        const QRegularExpressionMatch match = matches.next();
+        if (match.captured(2) == "x")
+            x_variable = match.captured(1);
+        else
+            y_variables.append(match.captured(1));
+    }
+    browser_files.insert(path, content);
+    browser_x_variables.insert(path, x_variable);
+
+    for (int i = signal_tree->topLevelItemCount() - 1; i >= 0; --i)
+        if (signal_tree->topLevelItem(i)->data(0, kBrowserFileRole).toString() == path)
+            delete signal_tree->takeTopLevelItem(i);
+    auto *const root = new QTreeWidgetItem(signal_tree);
+    root->setText(0, path);
+    root->setData(0, kBrowserFileRole, path);
+    root->setToolTip(0, "Double-click to show in the web browser.");
+    for (const QString &name : y_variables)
+    {
+        auto *const item = new QTreeWidgetItem(root);
+        item->setText(0, name);
+        item->setData(0, kBrowserFileRole, path);
+        item->setData(0, kBrowserVariableRole, name);
+        item->setFlags((item->flags() | Qt::ItemNeverHasChildren) & ~Qt::ItemIsDragEnabled);
+    }
+    root->setExpanded(true);
+}
+
+void MainWindow::assignBrowserVariable(const QString &path, const QString &variable, int signal_index)
+{
+    if (!current_data || !browser_files.contains(path) || signal_index < 0 ||
+        signal_index >= static_cast<int>(current_data->signal_values.size()))
+        return;
+    QString &content = browser_files[path];
+    const auto replace = [&content](const QString &name, const QString &value)
+    {
+        const auto [begin, end] = firstScriptSection(content);
+        if (begin < 0 || name.isEmpty())
+            return;
+        const QRegularExpression pattern(QString(R"re(\bvar\s+%1\s*=\s*)re").arg(QRegularExpression::escape(name)));
+        const QRegularExpressionMatch match = pattern.match(content, begin);
+        if (!match.hasMatch() || match.capturedStart() >= end)
+            return;
+        const qsizetype value_end = content.indexOf(';', match.capturedEnd());
+        if (value_end < 0 || value_end > end)
+            return;
+        content.replace(match.capturedEnd(), value_end - match.capturedEnd(), value);
+    };
+    replace(variable, toJsonArray(current_data->signal_values[signal_index]));
+    replace(browser_x_variables.value(path), toJsonArray(current_data->raw_idx));
+}
+
+void MainWindow::serveBrowserFile(const QString &path)
+{
+    if (!browser_files.contains(path))
+        return;
+    if (browser_server)
+    {
+        browser_server->kill();
+        browser_server->waitForFinished(1000);
+        delete browser_server;
+    }
+    browser_server = new QProcess(this);
+    browser_server->setProcessChannelMode(QProcess::ForwardedErrorChannel);
+    browser_server->start("ncat", {"-l", "127.0.0.1", "8080"});
+    if (!browser_server->waitForStarted())
+    {
+        QMessageBox::critical(this, "Show in Browser", "Could not start ncat:\n" + browser_server->errorString());
+        return;
+    }
+    browser_server->write(browser_files.value(path).toUtf8());
+    browser_server->closeWriteChannel();
+    // Give ncat a moment to bind the port before the browser connects.
+    QTimer::singleShot(300, this, [] { QDesktopServices::openUrl(QUrl("http://localhost:8080/")); });
 }
 
 std::vector<double> MainWindow::evaluateFormulaSignal(const QString &name, size_t row_count)
@@ -2316,6 +2457,24 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
         {
             // Legend items may be dropped onto variables exported by a formula module.
             QTreeWidgetItem *item = signal_tree->itemAt(drop->position().toPoint());
+            const QString browser_path = item ? item->data(0, kBrowserFileRole).toString() : QString();
+            const QString browser_variable = item ? item->data(0, kBrowserVariableRole).toString() : QString();
+            if (!browser_variable.isEmpty())
+            {
+                drop->acceptProposedAction();
+                if (event->type() == QEvent::Drop)
+                {
+                    const int signal_index = drop->mimeData()->data(kLegendMimeType).toInt();
+                    assignBrowserVariable(browser_path, browser_variable, signal_index);
+                    if (signal_index >= 0 && signal_index < signal_column_names.size())
+                    {
+                        const QString &signal_name = signal_column_names[signal_index];
+                        item->setText(0, QString("%1 = %2").arg(browser_variable, signal_name.section('|', -1)));
+                        item->setToolTip(0, QString("%1 = %2").arg(browser_variable, signal_name));
+                    }
+                }
+                return true;
+            }
             const QString name = item ? item->data(0, Qt::UserRole).toString() : QString();
             QJSValue variable;
             if (formula_signals.contains(name))
@@ -2381,6 +2540,22 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
                     if (event->type() == QEvent::Drop)
                     {
                         openDroppedFormulaFile(path);
+                    }
+                    break;
+                }
+            }
+            // Check for browser files
+            for (const QUrl& url : drop->mimeData()->urls())
+            {
+                if (!url.isLocalFile())
+                    continue;
+                const QString path = url.toLocalFile();
+                if (path.endsWith(".browser", Qt::CaseInsensitive))
+                {
+                    drop->acceptProposedAction();
+                    if (event->type() == QEvent::Drop)
+                    {
+                        openDroppedBrowserFile(path);
                     }
                     break;
                 }

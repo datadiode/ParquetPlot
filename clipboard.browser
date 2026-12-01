@@ -1,0 +1,20 @@
+HTTP/1.0 200 OK
+
+<script>
+var times = ["x"];
+var values = ["y"];
+</script>
+
+<style>
+input { width: 100%; display: block; }
+</style>
+
+<script>
+window.onload = function()
+{
+	window.x.value = JSON.stringify(times);
+	window.y.value = JSON.stringify(values);
+}
+</script>
+Times: <input id='x'>
+Values: <input id='y'>

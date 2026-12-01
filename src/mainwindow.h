@@ -126,6 +126,13 @@ private:
     // Maps pseudo signal names ("<formula path>|<export>") to the module exporting them.
     QHash<QString, QJSValue> formula_signals;
     std::vector<double> evaluateFormulaSignal(const QString &name, size_t row_count);
+    // In-memory copies of dropped .browser files and the name of their x variable.
+    QMap<QString, QString> browser_files;
+    QMap<QString, QString> browser_x_variables;
+    class QProcess *browser_server = nullptr;
+    void openDroppedBrowserFile(const QString &filename);
+    void assignBrowserVariable(const QString &path, const QString &variable, int signal_index);
+    void serveBrowserFile(const QString &path);
     QCustomPlot *plot;
     SignalTreeWidget *signal_tree = nullptr;
     QTableWidget *signal_table = nullptr;
