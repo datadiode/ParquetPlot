@@ -1,0 +1,125 @@
+HTTP/1.0 200 OK
+Content-Type: text/html; charset=utf-8
+
+<script>
+var times = ["x"];
+var a = ["y"];
+var b = ["y"];
+var c = ["y"];
+</script>
+
+<!DOCTYPE html>
+<title>RMS, Phasors and Symmetrical Components</title>
+<style>
+body { font-family: sans-serif; margin: 12px; }
+canvas { width: 100%; height: 260px; border: 1px solid #ccc; display: block; margin-bottom: 12px; }
+label { margin-right: 16px; }
+#info { margin: 8px 0; color: #444; }
+</style>
+
+<div id="settings"></div>
+<div id="info"></div>
+<canvas id="rms"></canvas>
+<canvas id="phase"></canvas>
+<canvas id="sequence"></canvas>
+<canvas id="unbalance"></canvas>
+
+<!--#include file="parquetplot-lib.snippet" -->
+
+<script>
+// Assign phase a, b and c of a three-phase voltage or current (one cycle sliding DFT).
+var PHASES = ["a", "b", "c"];
+
+function update()
+{
+    var info = document.getElementById("info");
+    var data = { a: a, b: b, c: c };
+    var assigned = PHASES.filter(function(p) { return PP.isAssigned(data[p]); });
+    if (assigned.length === 0)
+    {
+        info.textContent = "No signal assigned yet. Drag legend items onto 'a', 'b' and 'c' in ParquetPlot, then double-click the RMS.browser node.";
+        return;
+    }
+    var f0 = PP.nominalFrequency();
+    var xs = null, result = {};
+    assigned.forEach(function(p)
+    {
+        var s = PP.series(times, data[p]);
+        xs = xs || s.x;
+        var t = s.x.map(function(x) { return x * PP.secondsPerX(); });
+        result[p] = PP.phasors(t, s.y.slice(0, xs.length), f0, 1);
+    });
+    if (!xs || xs.length < 2)
+    {
+        info.textContent = "Too few samples in the selected range.";
+        return;
+    }
+    var unit = PP.unit(assigned[0]);
+    var xopts = { xlabel: PP.context.xIsTimestamp ? "time (UTC)" : (PP.context.xColumn || "x"), xformat: PP.formatX };
+
+    PP.plot(document.getElementById("rms"), xs, assigned.map(function(p)
+    {
+        return { y: result[p].mag, label: PP.signalName(p) };
+    }), Object.assign({ ylabel: "fundamental RMS" + (unit ? " [" + unit + "]" : "") }, xopts));
+
+    // Phase relative to phase a (or the first assigned phase) in degrees.
+    var ref = result[assigned[0]];
+    PP.plot(document.getElementById("phase"), xs, assigned.map(function(p)
+    {
+        return {
+            y: result[p].phase.map(function(v, i)
+            {
+                var d = (v - ref.phase[i]) * 180 / Math.PI;
+                return ((d + 540) % 360) - 180;
+            }),
+            label: PP.signalName(p)
+        };
+    }), Object.assign({ ylabel: "phase vs. " + PP.signalName(assigned[0]) + " [deg]", ymin: -180, ymax: 180 }, xopts));
+
+    var seqCanvas = document.getElementById("sequence"), unbCanvas = document.getElementById("unbalance");
+    if (assigned.length < 3)
+    {
+        seqCanvas.style.display = unbCanvas.style.display = "none";
+        info.textContent = "Fundamental " + f0 + " Hz, " + result[assigned[0]].samplesPerCycle +
+            " samples per cycle. Assign all three phases for symmetrical components.";
+        return;
+    }
+    seqCanvas.style.display = unbCanvas.style.display = "";
+    var alpha = 2 * Math.PI / 3;
+    var pos = [], neg = [], zero = [], unb = [];
+    for (var i = 0; i < xs.length; ++i)
+    {
+        var ph = PHASES.map(function(p)
+        {
+            return { re: result[p].mag[i] * Math.cos(result[p].phase[i]), im: result[p].mag[i] * Math.sin(result[p].phase[i]) };
+        });
+        var seq = function(k)
+        {
+            var re = 0, im = 0;
+            for (var j = 0; j < 3; ++j)
+            {
+                var ang = k * j * alpha;
+                re += ph[j].re * Math.cos(ang) - ph[j].im * Math.sin(ang);
+                im += ph[j].re * Math.sin(ang) + ph[j].im * Math.cos(ang);
+            }
+            return Math.hypot(re, im) / 3;
+        };
+        pos.push(seq(1)); neg.push(seq(2)); zero.push(seq(0));
+        unb.push(pos[i] > 0 ? 100 * neg[i] / pos[i] : NaN);
+    }
+    PP.plot(seqCanvas, xs, [
+        { y: pos, label: "positive" }, { y: neg, label: "negative" }, { y: zero, label: "zero" }
+    ], Object.assign({ ylabel: "sequence RMS" + (unit ? " [" + unit + "]" : "") }, xopts));
+    PP.plot(unbCanvas, xs, [{ y: unb, label: "negative / positive" }],
+        Object.assign({ ylabel: "unbalance [%]", ymin: 0 }, xopts));
+
+    var last = xs.length - 1;
+    info.textContent = "Fundamental " + f0 + " Hz, " + result.a.samplesPerCycle + " samples per cycle. At end of range: " +
+        "positive " + pos[last].toPrecision(5) + ", negative " + neg[last].toPrecision(5) + ", zero " + zero[last].toPrecision(5) +
+        (unit ? " " + unit : "") + ", unbalance " + unb[last].toFixed(2) + " %";
+}
+
+PP.settingsBar(document.getElementById("settings"), PHASES, update);
+window.onload = update;
+window.onresize = update;
+</script>

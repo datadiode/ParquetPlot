@@ -15,6 +15,7 @@ label { margin-right: 16px; }
 #info { margin: 8px 0; color: #444; }
 </style>
 
+<div id="settings"></div>
 <div>
 <label>Window
 <select id="window">
@@ -30,127 +31,29 @@ label { margin-right: 16px; }
 <canvas id="time"></canvas>
 <canvas id="spectrum"></canvas>
 
+<!--#include file="parquetplot-lib.snippet" -->
+
 <script>
-function fft(re, im)
-{
-    var n = re.length;
-    for (var i = 1, j = 0; i < n; ++i)
-    {
-        var bit = n >> 1;
-        for (; j & bit; bit >>= 1)
-            j ^= bit;
-        j ^= bit;
-        if (i < j)
-        {
-            var t = re[i]; re[i] = re[j]; re[j] = t;
-            t = im[i]; im[i] = im[j]; im[j] = t;
-        }
-    }
-    for (var len = 2; len <= n; len <<= 1)
-    {
-        var angle = -2 * Math.PI / len;
-        var wr = Math.cos(angle), wi = Math.sin(angle);
-        for (var i = 0; i < n; i += len)
-        {
-            var cr = 1, ci = 0;
-            for (var k = 0; k < len / 2; ++k)
-            {
-                var a = i + k, b = a + len / 2;
-                var xr = re[b] * cr - im[b] * ci;
-                var xi = re[b] * ci + im[b] * cr;
-                re[b] = re[a] - xr; im[b] = im[a] - xi;
-                re[a] += xr; im[a] += xi;
-                var nr = cr * wr - ci * wi;
-                ci = cr * wi + ci * wr;
-                cr = nr;
-            }
-        }
-    }
-}
-
-function windowValue(type, i, n)
-{
-    var p = 2 * Math.PI * i / (n - 1);
-    switch (type)
-    {
-    case "hann": return 0.5 - 0.5 * Math.cos(p);
-    case "hamming": return 0.54 - 0.46 * Math.cos(p);
-    case "blackman": return 0.42 - 0.5 * Math.cos(p) + 0.08 * Math.cos(2 * p);
-    default: return 1;
-    }
-}
-
-// Formats microseconds since 1970-01-01 UTC as ISO 8601 with fractional seconds.
-function isoFromMicroseconds(value)
-{
-    var rounded = Math.round(value);
-    var seconds = Math.floor(rounded / 1e6);
-    var micros = rounded - seconds * 1e6;
-    var text = new Date(seconds * 1000).toISOString().substring(0, 19);
-    return text + "." + String(micros).padStart(6, "0") + "Z";
-}
-
-function plot(canvas, xs, ys, xlabel, ylabel, xformat)
-{
-    xformat = xformat || function(x) { return x.toPrecision(4); };
-    var w = canvas.width = canvas.clientWidth;
-    var h = canvas.height = canvas.clientHeight;
-    var g = canvas.getContext("2d");
-    var ml = 70, mr = 10, mt = 10, mb = 40;
-    var xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
-    for (var i = 0; i < xs.length; ++i)
-    {
-        if (!isFinite(ys[i])) continue;
-        xmin = Math.min(xmin, xs[i]); xmax = Math.max(xmax, xs[i]);
-        ymin = Math.min(ymin, ys[i]); ymax = Math.max(ymax, ys[i]);
-    }
-    if (!(xmax > xmin)) xmax = xmin + 1;
-    if (!(ymax > ymin)) ymax = ymin + 1;
-    var sx = function(x) { return ml + (x - xmin) / (xmax - xmin) * (w - ml - mr); };
-    var sy = function(y) { return h - mb - (y - ymin) / (ymax - ymin) * (h - mt - mb); };
-    g.font = "11px sans-serif";
-    g.strokeStyle = "#ddd";
-    g.fillStyle = "#000";
-    for (var t = 0; t <= 5; ++t)
-    {
-        var x = xmin + (xmax - xmin) * t / 5, y = ymin + (ymax - ymin) * t / 5;
-        g.beginPath(); g.moveTo(sx(x), mt); g.lineTo(sx(x), h - mb); g.stroke();
-        g.beginPath(); g.moveTo(ml, sy(y)); g.lineTo(w - mr, sy(y)); g.stroke();
-        g.textAlign = t == 0 ? "left" : t == 5 ? "right" : "center";
-        g.fillText(xformat(x), sx(x), h - mb + 14);
-        g.textAlign = "right"; g.fillText(y.toPrecision(4), ml - 4, sy(y) + 4);
-    }
-    g.textAlign = "center";
-    g.fillText(xlabel, ml + (w - ml - mr) / 2, h - 6);
-    g.save(); g.translate(12, mt + (h - mt - mb) / 2); g.rotate(-Math.PI / 2); g.fillText(ylabel, 0, 0); g.restore();
-    g.strokeStyle = "#1f77b4";
-    g.beginPath();
-    var pen = false;
-    for (var i = 0; i < xs.length; ++i)
-    {
-        if (!isFinite(ys[i])) { pen = false; continue; }
-        if (pen) g.lineTo(sx(xs[i]), sy(ys[i])); else g.moveTo(sx(xs[i]), sy(ys[i]));
-        pen = true;
-    }
-    g.stroke();
-}
-
 function update()
 {
     var info = document.getElementById("info");
-    var count = Math.min(times.length, values.length);
-    if (count < 2 || typeof values[0] !== "number")
+    if (!PP.isAssigned(values))
     {
         info.textContent = "No signal assigned yet. Drag a legend item onto 'values' in ParquetPlot, then double-click the FFT.browser node.";
         return;
     }
+    var s = PP.series(times, values);
+    var count = s.x.length;
+    if (count < 2)
+    {
+        info.textContent = "Too few samples in the selected range.";
+        return;
+    }
     // Truncate to the next lower power of 2.
     var n = 1 << Math.floor(Math.log2(count));
-    // x-axis values are in microseconds.
-    var scale = 1e-6;
-    var t = times.slice(0, n).map(function(v) { return v * scale; });
-    var y = values.slice(0, n).map(function(v) { return v === null ? 0 : v; });
-    var dt = (t[n - 1] - t[0]) / (n - 1);
+    var xs = s.x.slice(0, n);
+    var y = s.y.slice(0, n).map(function(v) { return isFinite(v) ? v : 0; });
+    var dt = (xs[n - 1] - xs[0]) / (n - 1) * PP.secondsPerX();
     var type = document.getElementById("window").value;
     var mean = 0;
     if (document.getElementById("dc").checked)
@@ -158,11 +61,11 @@ function update()
     var re = new Float64Array(n), im = new Float64Array(n), gain = 0;
     for (var i = 0; i < n; ++i)
     {
-        var wv = windowValue(type, i, n);
+        var wv = PP.windowValue(type, i, n);
         gain += wv;
         re[i] = (y[i] - mean) * wv;
     }
-    fft(re, im);
+    PP.fft(re, im);
     var freqs = [], mags = [], db = document.getElementById("db").checked;
     var peak = 1, peakMag = -Infinity;
     for (var k = 0; k <= n / 2; ++k)
@@ -172,14 +75,18 @@ function update()
         mags.push(db ? 20 * Math.log10(m) : m);
         if (k > 0 && m > peakMag) { peakMag = m; peak = k; }
     }
-    info.textContent = "Samples: " + count + " (using " + n + "), sampling interval: " + dt.toPrecision(6) +
+    var unit = PP.unit("values");
+    info.textContent = PP.signalName("values") + ": samples " + count + " (using " + n + "), sampling interval: " + dt.toPrecision(6) +
         " s, sampling rate: " + (1 / dt).toPrecision(6) + " Hz, resolution: " + (1 / (n * dt)).toPrecision(6) +
         " Hz, peak at " + freqs[peak].toPrecision(6) + " Hz";
-    plot(document.getElementById("time"), times.slice(0, n), y, "time (UTC)", "amplitude", isoFromMicroseconds);
-    plot(document.getElementById("spectrum"), freqs, mags, "frequency [Hz]", db ? "magnitude [dB]" : "magnitude");
+    PP.plot(document.getElementById("time"), xs, [{ y: y, label: PP.signalName("values") }],
+        { xlabel: PP.context.xIsTimestamp ? "time (UTC)" : (PP.context.xColumn || "x"), ylabel: unit ? "amplitude [" + unit + "]" : "amplitude", xformat: PP.formatX });
+    PP.plot(document.getElementById("spectrum"), freqs, [{ y: mags }],
+        { xlabel: "frequency [Hz]", ylabel: db ? "magnitude [dB]" : (unit ? "magnitude [" + unit + "]" : "magnitude") });
 }
 
+PP.settingsBar(document.getElementById("settings"), ["values"], update);
 window.onload = update;
 window.onresize = update;
-["window", "dc", "db", "scale"].forEach(function(id) { document.getElementById(id).onchange = update; });
+["window", "dc", "db"].forEach(function(id) { document.getElementById(id).onchange = update; });
 </script>

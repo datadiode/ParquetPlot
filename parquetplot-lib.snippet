@@ -1,0 +1,308 @@
+<script>
+// Shared helpers for ParquetPlot .browser pages.
+// Include from a .browser file with a server-side include directive for parquetplot-lib.snippet
+// (file="parquetplot-lib.snippet"); this snippet brings its own script element.
+// ParquetPlot injects a global `parquetplot` object before the first script section:
+//   { file, xColumn, xIsTimestamp, xVariable, signals: { <variable>: { name, unit } },
+//     cursors: [x0, x1] | null, nominalFrequency: number | null }
+// Missing units and the nominal frequency can be entered on the page; entries persist in localStorage.
+
+var PP = (function()
+{
+    var ctx = typeof parquetplot === "object" && parquetplot ? parquetplot : {};
+    ctx.signals = ctx.signals || {};
+
+    function storageKey(key) { return "parquetplot:" + key; }
+    function load(key, fallback)
+    {
+        try { var v = localStorage.getItem(storageKey(key)); return v === null ? fallback : v; }
+        catch (e) { return fallback; }
+    }
+    function save(key, value)
+    {
+        try { localStorage.setItem(storageKey(key), value); } catch (e) {}
+    }
+
+    // Formats microseconds since 1970-01-01 UTC as ISO 8601 with fractional seconds.
+    function isoFromMicroseconds(value)
+    {
+        var rounded = Math.round(value);
+        var seconds = Math.floor(rounded / 1e6);
+        var micros = rounded - seconds * 1e6;
+        return new Date(seconds * 1000).toISOString().substring(0, 19) + "." + String(micros).padStart(6, "0") + "Z";
+    }
+
+    function formatX(x)
+    {
+        return ctx.xIsTimestamp ? isoFromMicroseconds(x) : String(+x.toPrecision(8));
+    }
+
+    // Seconds per x unit: timestamps are microseconds, other x columns are asked for.
+    function secondsPerX()
+    {
+        if (ctx.xIsTimestamp)
+            return 1e-6;
+        return parseFloat(load("secondsPerX:" + (ctx.xColumn || ""), "1")) || 1;
+    }
+
+    function signalName(variable)
+    {
+        var s = ctx.signals[variable];
+        return s && s.name ? s.name : variable;
+    }
+
+    function unit(variable)
+    {
+        var s = ctx.signals[variable];
+        if (s && s.unit)
+            return s.unit;
+        return load("unit:" + signalName(variable), "");
+    }
+
+    function nominalFrequency()
+    {
+        if (ctx.nominalFrequency)
+            return ctx.nominalFrequency;
+        return parseFloat(load("nominalFrequency:" + (ctx.file || ""), load("nominalFrequency", "50"))) || 50;
+    }
+
+    // Returns { x, y } restricted to the cursor range (if enabled) with nulls kept as NaN.
+    function series(xs, ys, useCursors)
+    {
+        var n = Math.min(xs.length, ys.length), x = [], y = [];
+        var lo = -Infinity, hi = Infinity;
+        if (useCursors !== false && ctx.cursors && document.getElementById("pp-cursors") &&
+            document.getElementById("pp-cursors").checked)
+        {
+            lo = ctx.cursors[0]; hi = ctx.cursors[1];
+        }
+        for (var i = 0; i < n; ++i)
+        {
+            if (typeof xs[i] !== "number" || xs[i] < lo || xs[i] > hi)
+                continue;
+            x.push(xs[i]);
+            y.push(typeof ys[i] === "number" ? ys[i] : NaN);
+        }
+        return { x: x, y: y };
+    }
+
+    function isAssigned(values)
+    {
+        return Array.isArray(values) && values.length > 1 && values[0] !== "x" && values[0] !== "y";
+    }
+
+    function fft(re, im)
+    {
+        var n = re.length;
+        for (var i = 1, j = 0; i < n; ++i)
+        {
+            var bit = n >> 1;
+            for (; j & bit; bit >>= 1)
+                j ^= bit;
+            j ^= bit;
+            if (i < j)
+            {
+                var t = re[i]; re[i] = re[j]; re[j] = t;
+                t = im[i]; im[i] = im[j]; im[j] = t;
+            }
+        }
+        for (var len = 2; len <= n; len <<= 1)
+        {
+            var angle = -2 * Math.PI / len;
+            var wr = Math.cos(angle), wi = Math.sin(angle);
+            for (var i = 0; i < n; i += len)
+            {
+                var cr = 1, ci = 0;
+                for (var k = 0; k < len / 2; ++k)
+                {
+                    var a = i + k, b = a + len / 2;
+                    var xr = re[b] * cr - im[b] * ci;
+                    var xi = re[b] * ci + im[b] * cr;
+                    re[b] = re[a] - xr; im[b] = im[a] - xi;
+                    re[a] += xr; im[a] += xi;
+                    var nr = cr * wr - ci * wi;
+                    ci = cr * wi + ci * wr;
+                    cr = nr;
+                }
+            }
+        }
+    }
+
+    function windowValue(type, i, n)
+    {
+        var p = 2 * Math.PI * i / (n - 1);
+        switch (type)
+        {
+        case "hann": return 0.5 - 0.5 * Math.cos(p);
+        case "hamming": return 0.54 - 0.46 * Math.cos(p);
+        case "blackman": return 0.42 - 0.5 * Math.cos(p) + 0.08 * Math.cos(2 * p);
+        default: return 1;
+        }
+    }
+
+    // Sliding one-cycle DFT at harmonic h of the nominal frequency.
+    // Returns per-sample RMS magnitude and phase (rad); NaN until the first full cycle.
+    function phasors(t, y, f0, h)
+    {
+        h = h || 1;
+        var n = t.length, dt = (t[n - 1] - t[0]) / (n - 1);
+        var m = Math.max(2, Math.round(1 / (f0 * dt)));
+        var mag = new Array(n).fill(NaN), phase = new Array(n).fill(NaN), re = 0, im = 0;
+        var c = [], s = [];
+        for (var k = 0; k < m; ++k)
+        {
+            c.push(Math.cos(2 * Math.PI * h * k / m));
+            s.push(-Math.sin(2 * Math.PI * h * k / m));
+        }
+        for (var i = 0; i < n; ++i)
+        {
+            var v = isFinite(y[i]) ? y[i] : 0;
+            re += v * c[i % m]; im += v * s[i % m];
+            if (i >= m)
+            {
+                var old = isFinite(y[i - m]) ? y[i - m] : 0;
+                re -= old * c[(i - m) % m]; im -= old * s[(i - m) % m];
+            }
+            if (i >= m - 1)
+            {
+                // The basis is indexed by absolute sample number, so a steady sinusoid yields a constant phasor.
+                mag[i] = Math.SQRT2 * Math.hypot(re, im) / m;
+                phase[i] = Math.atan2(im, re);
+            }
+        }
+        return { mag: mag, phase: phase, samplesPerCycle: m };
+    }
+
+    var COLORS = ["#1f77b4", "#d62728", "#2ca02c", "#ff7f0e", "#9467bd", "#8c564b", "#e377c2", "#17becf"];
+
+    // Draws one or more series sharing an x-axis: lines = [{ y, label, color }].
+    function plot(canvas, xs, lines, opts)
+    {
+        opts = opts || {};
+        if (!Array.isArray(lines))
+            lines = [{ y: lines }];
+        var xformat = opts.xformat || function(x) { return x.toPrecision(4); };
+        var w = canvas.width = canvas.clientWidth;
+        var h = canvas.height = canvas.clientHeight;
+        var g = canvas.getContext("2d");
+        var ml = 70, mr = 10, mt = 10, mb = 40;
+        var xmin = Infinity, xmax = -Infinity, ymin = Infinity, ymax = -Infinity;
+        lines.forEach(function(line)
+        {
+            for (var i = 0; i < xs.length; ++i)
+            {
+                if (!isFinite(line.y[i])) continue;
+                xmin = Math.min(xmin, xs[i]); xmax = Math.max(xmax, xs[i]);
+                ymin = Math.min(ymin, line.y[i]); ymax = Math.max(ymax, line.y[i]);
+            }
+        });
+        if (opts.ymin !== undefined) ymin = opts.ymin;
+        if (opts.ymax !== undefined) ymax = opts.ymax;
+        if (!(xmax > xmin)) xmax = xmin + 1;
+        if (!(ymax > ymin)) ymax = ymin + 1;
+        var sx = function(x) { return ml + (x - xmin) / (xmax - xmin) * (w - ml - mr); };
+        var sy = function(y) { return h - mb - (y - ymin) / (ymax - ymin) * (h - mt - mb); };
+        g.font = "11px sans-serif";
+        g.strokeStyle = "#ddd";
+        g.fillStyle = "#000";
+        for (var t = 0; t <= 5; ++t)
+        {
+            var x = xmin + (xmax - xmin) * t / 5, y = ymin + (ymax - ymin) * t / 5;
+            g.beginPath(); g.moveTo(sx(x), mt); g.lineTo(sx(x), h - mb); g.stroke();
+            g.beginPath(); g.moveTo(ml, sy(y)); g.lineTo(w - mr, sy(y)); g.stroke();
+            g.textAlign = t == 0 ? "left" : t == 5 ? "right" : "center";
+            g.fillText(xformat(x), sx(x), h - mb + 14);
+            g.textAlign = "right"; g.fillText(y.toPrecision(4), ml - 4, sy(y) + 4);
+        }
+        g.textAlign = "center";
+        g.fillText(opts.xlabel || "", ml + (w - ml - mr) / 2, h - 6);
+        g.save(); g.translate(12, mt + (h - mt - mb) / 2); g.rotate(-Math.PI / 2); g.fillText(opts.ylabel || "", 0, 0); g.restore();
+        var legendY = mt + 12;
+        lines.forEach(function(line, index)
+        {
+            g.strokeStyle = line.color || COLORS[index % COLORS.length];
+            g.beginPath();
+            var pen = false;
+            for (var i = 0; i < xs.length; ++i)
+            {
+                if (!isFinite(line.y[i])) { pen = false; continue; }
+                if (pen) g.lineTo(sx(xs[i]), sy(line.y[i])); else g.moveTo(sx(xs[i]), sy(line.y[i]));
+                pen = true;
+            }
+            g.stroke();
+            if (line.label)
+            {
+                g.fillStyle = g.strokeStyle;
+                g.textAlign = "right";
+                g.fillText(line.label, w - mr - 4, legendY);
+                legendY += 14;
+            }
+        });
+    }
+
+    // Builds the settings bar: cursor range toggle, seconds per x unit, nominal frequency,
+    // unit inputs for signals without a known unit, and a print button.
+    function settingsBar(container, variables, onchange)
+    {
+        var html = [];
+        html.push("<b>" + (ctx.file || "") + "</b> ");
+        if (ctx.cursors)
+            html.push("<label><input type='checkbox' id='pp-cursors' checked> Cursor range only</label>");
+        if (!ctx.xIsTimestamp)
+            html.push("<label>Seconds per x unit <input id='pp-spx' type='number' step='any' style='width:7em' value='" + secondsPerX() + "'></label>");
+        if (!ctx.nominalFrequency)
+            html.push("<label>Nominal frequency <select id='pp-f0'><option>50</option><option>60</option></select> Hz</label>");
+        (variables || []).forEach(function(v)
+        {
+            var s = ctx.signals[v];
+            if (s && !s.unit)
+                html.push("<label>Unit of " + signalName(v) + " <input data-pp-unit='" + v + "' style='width:4em' value='" + unit(v) + "'></label>");
+        });
+        html.push("<button id='pp-print'>Print / PDF</button>");
+        container.innerHTML = html.join(" ");
+        container.className = "pp-settings";
+        var f0 = document.getElementById("pp-f0");
+        if (f0)
+            f0.value = String(nominalFrequency());
+        container.addEventListener("change", function(e)
+        {
+            var el = e.target;
+            if (el.id === "pp-spx")
+                save("secondsPerX:" + (ctx.xColumn || ""), el.value);
+            else if (el.id === "pp-f0")
+            {
+                save("nominalFrequency:" + (ctx.file || ""), el.value);
+                save("nominalFrequency", el.value);
+            }
+            else if (el.dataset && el.dataset.ppUnit)
+                save("unit:" + signalName(el.dataset.ppUnit), el.value);
+            if (onchange) onchange();
+        });
+        document.getElementById("pp-print").onclick = function() { window.print(); };
+    }
+
+    var style = document.createElement("style");
+    style.textContent =
+        ".pp-settings { margin-bottom: 8px; } .pp-settings label { margin-right: 14px; }" +
+        "@media print { .pp-settings, button, select, input { display: none !important; } canvas { break-inside: avoid; } }";
+    document.head.appendChild(style);
+
+    return {
+        context: ctx,
+        isoFromMicroseconds: isoFromMicroseconds,
+        formatX: formatX,
+        secondsPerX: secondsPerX,
+        signalName: signalName,
+        unit: unit,
+        nominalFrequency: nominalFrequency,
+        series: series,
+        isAssigned: isAssigned,
+        fft: fft,
+        windowValue: windowValue,
+        phasors: phasors,
+        plot: plot,
+        settingsBar: settingsBar,
+        COLORS: COLORS
+    };
+})();
+</script>

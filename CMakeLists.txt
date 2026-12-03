@@ -133,6 +133,8 @@ if(WIN32)
                 "${CMAKE_SOURCE_DIR}/example.formula"
                 "${CMAKE_SOURCE_DIR}/clipboard.browser"
                 "${CMAKE_SOURCE_DIR}/FFT.browser"
+                "${CMAKE_SOURCE_DIR}/RMS.browser"
+                "${CMAKE_SOURCE_DIR}/parquetplot-lib.snippet"
                 "${CMAKE_BINARY_DIR}/$<CONFIG>/bin")
 endif()
 

@@ -1355,6 +1355,7 @@ void MainWindow::populateSignalTree(const std::vector<std::string> &column_names
     formula_signals.clear();
     browser_files.clear();
     browser_x_variables.clear();
+    browser_assignments.clear();
     js_engine.reset(nullptr);
     try
     {
@@ -1638,6 +1639,7 @@ void MainWindow::openDroppedBrowserFile(const QString &path)
     }
     browser_files.insert(path, content);
     browser_x_variables.insert(path, x_variable);
+    browser_assignments.remove(path);
 
     for (int i = signal_tree->topLevelItemCount() - 1; i >= 0; --i)
         if (signal_tree->topLevelItem(i)->data(0, kBrowserFileRole).toString() == path)
@@ -1679,13 +1681,46 @@ void MainWindow::assignBrowserVariable(const QString &path, const QString &varia
     };
     replace(variable, toJsonArray(current_data->signal_values[signal_index]));
     replace(browser_x_variables.value(path), toJsonArray(current_data->raw_idx));
+    browser_assignments[path].insert(variable, signal_column_names.value(signal_index));
+}
+
+// Describes the assigned signals, x-axis and cursor range for the page as a global `parquetplot` object.
+QString MainWindow::browserContextScript(const QString &path) const
+{
+    QJsonObject signals_object;
+    const QMap<QString, QString> assignments = browser_assignments.value(path);
+    for (auto it = assignments.begin(); it != assignments.end(); ++it)
+    {
+        QJsonObject signal;
+        signal["name"] = it.value();
+        const QString unit = signal_meas_unit.value(it.value());
+        signal["unit"] = unit.isEmpty() ? QJsonValue() : QJsonValue(unit);
+        signals_object[it.key()] = signal;
+    }
+    QJsonObject context;
+    context["file"] = QFileInfo(current_file_path).fileName();
+    context["xColumn"] = x_column_name;
+    context["xIsTimestamp"] = assumeTimestampXColumn(x_column_name);
+    context["xVariable"] = browser_x_variables.value(path);
+    context["signals"] = signals_object;
+    if (cursors_valid)
+        context["cursors"] = QJsonArray{std::min(cursor_x[0], cursor_x[1]), std::max(cursor_x[0], cursor_x[1])};
+    else
+        context["cursors"] = QJsonValue();
+    // Neither is known from the recordings; pages ask the user if null.
+    context["nominalFrequency"] = QJsonValue();
+    return "<script>\nvar parquetplot = " +
+           QString::fromUtf8(QJsonDocument(context).toJson(QJsonDocument::Compact)) + ";\n</script>\n";
 }
 
 void MainWindow::serveBrowserFile(const QString &path)
 {
     if (!browser_files.contains(path))
         return;
-    browser_response = expandServerSideIncludes(browser_files.value(path), path, 0).toUtf8();
+    QString content = browser_files.value(path);
+    const qsizetype script = content.indexOf("<script", 0, Qt::CaseInsensitive);
+    content.insert(script < 0 ? content.size() : script, browserContextScript(path));
+    browser_response = expandServerSideIncludes(content, path, 0).toUtf8();
     if (!browser_server)
     {
         browser_server = new QTcpServer(this);
@@ -2592,7 +2627,6 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
                     {
                         openDroppedFormulaFile(path);
                     }
-                    break;
                 }
             }
             // Check for browser files
@@ -2608,7 +2642,6 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
                     {
                         openDroppedBrowserFile(path);
                     }
-                    break;
                 }
             }
         }
