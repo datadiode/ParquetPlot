@@ -60,7 +60,6 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QDesktopServices>
-#include <QRegularExpression>
 #include <QTimer>
 
 #define SRELL_NO_UNICODE_DATA
@@ -125,19 +124,26 @@ protected:
 private slots:
     void filterChanged(const QString &text)
     {
-        QRegularExpression regex(text, QRegularExpression::CaseInsensitiveOption);
-        warning_action->setVisible(!regex.isValid());
-        if (!regex.isValid())
-            return;
-        QTreeWidgetItemIterator it(this, QTreeWidgetItemIterator::NoChildren);
-        while (QTreeWidgetItem *item = *it++)
+        bool invalid = false;
+        try
         {
-            QString itemText = item->text(0);
-            if (item->flags() & Qt::ItemNeverHasChildren)
-                continue;
-            item->setHidden(!regex.match(itemText).hasMatch());
+            srell::wregex regex(text.toStdWString(), srell::wregex::ECMAScript | srell::wregex::icase);
+            QTreeWidgetItemIterator it(this, QTreeWidgetItemIterator::NoChildren);
+            while (QTreeWidgetItem* item = *it++)
+            {
+                QString itemText = item->text(0);
+                if (item->flags() & Qt::ItemNeverHasChildren)
+                    continue;
+                srell::match_results<const wchar_t*> matches;
+                item->setHidden(!regex.search(itemText.toStdWString(), matches));
+            }
         }
-	}
+        catch (const std::exception &)
+        {
+            invalid = true;
+        }
+        warning_action->setVisible(invalid);
+    }
 
 private:
     QLineEdit *header_edit = nullptr;
