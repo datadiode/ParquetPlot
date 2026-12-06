@@ -127,15 +127,15 @@ private:
     QHash<QString, QJSValue> formula_signals;
     std::vector<double> evaluateFormulaSignal(const QString &name, size_t row_count);
     // In-memory copies of dropped .browser files and the name of their x variable.
-    QMap<QString, QString> browser_files;
-    QMap<QString, QString> browser_x_variables;
+    QMap<QString, QByteArray> browser_files;
+    QMap<QString, QByteArray> browser_x_variables;
     // Per .browser file: variable name -> assigned signal name.
     QMap<QString, QMap<QString, QString>> browser_assignments;
-    QString browserContextScript(const QString &path) const;
+    QByteArray browserContextScript(const QString &path) const;
     class QTcpServer *browser_server = nullptr;
-    QByteArray browser_response;
     void openDroppedBrowserFile(const QString &filename);
     void assignBrowserVariable(const QString &path, const QString &variable, int signal_index);
+    void serveBrowserFile(QIODevice *socket, const QString &path);
     void serveBrowserFile(const QString &path);
     QCustomPlot *plot;
     SignalTreeWidget *signal_tree = nullptr;

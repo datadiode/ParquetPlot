@@ -63,6 +63,9 @@
 #include <QRegularExpression>
 #include <QTimer>
 
+#define SRELL_NO_UNICODE_DATA
+#include "srell.hpp"
+
 namespace
 {
 const char *const kSignalMimeType = "application/x-parquetplot-signals";
@@ -1561,52 +1564,52 @@ void MainWindow::openDroppedFormulaFile(const QString& path)
 namespace
 {
 // Returns the extent of the first <script> section of a .browser file.
-QPair<qsizetype, qsizetype> firstScriptSection(const QString &content)
+QPair<qsizetype, qsizetype> firstScriptSection(const QByteArray &content)
 {
-    const qsizetype open = content.indexOf("<script", 0, Qt::CaseInsensitive);
+    const qsizetype open = content.indexOf("<script", 0);
     if (open < 0)
         return {-1, -1};
     const qsizetype begin = content.indexOf('>', open);
-    const qsizetype end = content.indexOf("</script>", begin, Qt::CaseInsensitive);
+    const qsizetype end = content.indexOf("</script>", begin);
     if (begin < 0 || end < 0)
         return {-1, -1};
     return {begin + 1, end};
 }
 
-QString toJsonArray(const std::vector<double> &values)
+QByteArray toJsonArray(const std::vector<double> &values)
 {
-    QStringList items;
+    QList<QByteArray> items;
     items.reserve(static_cast<qsizetype>(values.size()));
     for (double value : values)
-        items.append(std::isfinite(value) ? QString::number(value, 'g', 17) : QString("null"));
+        items.append(std::isfinite(value) ? QByteArray::number(value, 'g', 17) : QByteArray("null"));
     return '[' + items.join(',') + ']';
 }
 
 // Expands <!--#include file="..." --> and <!--#include virtual="..." --> directives,
 // resolving the given locations relative to the including file.
-QString expandServerSideIncludes(const QString &content, const QString &including_path, int depth)
+void expandServerSideIncludes(QIODevice *socket, const QByteArray &content, const QString &including_path, int depth)
 {
-    static const QRegularExpression pattern(
-        R"re(<!--#include\s+(?:file|virtual)\s*=\s*"([^"]*)"\s*-->)re");
-    QString result;
+    static const srell::regex pattern(R"re(<!--#include\s+(?:file|virtual)\s*=\s*"([^"]*)"\s*-->)re");
     qsizetype last = 0;
-    auto matches = pattern.globalMatch(content);
-    while (matches.hasNext())
+    srell::match_results<const char*> matches;
+    for (srell::regex::contiguous_container_view view(content.constData(), content.size());
+        pattern.search(view, matches);
+        view = srell::regex::contiguous_container_view(matches[0].second, view.data() + view.size() - matches[0].second))
     {
-        const QRegularExpressionMatch match = matches.next();
-        result += QStringView(content).mid(last, match.capturedStart() - last);
-        last = match.capturedEnd();
-        const QString path = QFileInfo(including_path).dir().filePath(match.captured(1));
+        socket->write(content.constData() + last, matches[0].first - view.data() - last);
+        QUrl url;
+        url.setPath(QString::fromStdString(matches[1].str()), QUrl::StrictMode);
+        const QString path = QFileInfo(including_path).dir().filePath(url.path());
         QFile file(path);
         if (depth >= 16)
-            result += QString("<!-- include nesting too deep: %1 -->").arg(path);
+            socket->write(QString("<!-- include nesting too deep: %1 -->").arg(path).toUtf8());
         else if (!file.open(QIODevice::ReadOnly))
-            result += QString("<!-- include failed: %1 (%2) -->").arg(path, file.errorString());
+            socket->write(QString("<!-- include failed: %1 (%2) -->").arg(path, file.errorString()).toUtf8());
         else
-            result += expandServerSideIncludes(QString::fromUtf8(file.readAll()), path, depth + 1);
+            expandServerSideIncludes(socket, file.readAll(), path, depth + 1);
+        last = matches[0].second - content.constData();
     }
-    result += QStringView(content).mid(last);
-    return result;
+    socket->write(content.constData() + last, content.size() - last);
 }
 }
 
@@ -1618,24 +1621,26 @@ void MainWindow::openDroppedBrowserFile(const QString &path)
         QMessageBox::critical(this, "Load Browser file", file.errorString());
         return;
     }
-    const QString content = QString::fromUtf8(file.readAll());
+    const QByteArray content = file.readAll();
     const auto [begin, end] = firstScriptSection(content);
     if (begin < 0)
     {
         QMessageBox::critical(this, "Load Browser file", "No <script> section found in\n" + path);
         return;
     }
-    static const QRegularExpression pattern(R"re(\bvar\s+(\w+)\s*=\s*\[\s*"([xy])"\s*\]\s*;)re");
-    QString x_variable;
-    QStringList y_variables;
-    auto matches = pattern.globalMatch(content.mid(begin, end - begin));
-    while (matches.hasNext())
+    static const srell::regex pattern(R"re(\bvar\s+(\w+)\s*=\s*\[\s*"([xy])"\s*\]\s*;)re");
+    QByteArray x_variable;
+    QList<QByteArray> y_variables;
+    srell::match_results<const char*> matches;
+    for (srell::regex::contiguous_container_view view(content.constData() + begin, end - begin);
+        pattern.search(view, matches);
+        view = srell::regex::contiguous_container_view(matches[0].second, view.data() + view.size() - matches[0].second))
     {
-        const QRegularExpressionMatch match = matches.next();
-        if (match.captured(2) == "x")
-            x_variable = match.captured(1);
+        const std::string name = matches[1].str();
+        if (matches[2] == "x")
+            x_variable = QByteArray::fromStdString(name);
         else
-            y_variables.append(match.captured(1));
+            y_variables.append(QByteArray::fromStdString(name));
     }
     browser_files.insert(path, content);
     browser_x_variables.insert(path, x_variable);
@@ -1648,7 +1653,7 @@ void MainWindow::openDroppedBrowserFile(const QString &path)
     root->setText(0, path);
     root->setData(0, kBrowserFileRole, path);
     root->setToolTip(0, "Double-click to show in the web browser.");
-    for (const QString &name : y_variables)
+    for (const QByteArray &name : y_variables)
     {
         auto *const item = new QTreeWidgetItem(root);
         item->setText(0, name);
@@ -1664,20 +1669,22 @@ void MainWindow::assignBrowserVariable(const QString &path, const QString &varia
     if (!current_data || !browser_files.contains(path) || signal_index < 0 ||
         signal_index >= static_cast<int>(current_data->signal_values.size()))
         return;
-    QString &content = browser_files[path];
-    const auto replace = [&content](const QString &name, const QString &value)
+    QByteArray &content = browser_files[path];
+    const auto replace = [&content](const QString &name, const QByteArray &value)
     {
         const auto [begin, end] = firstScriptSection(content);
         if (begin < 0 || name.isEmpty())
             return;
-        const QRegularExpression pattern(QString(R"re(\bvar\s+%1\s*=\s*)re").arg(QRegularExpression::escape(name)));
-        const QRegularExpressionMatch match = pattern.match(content, begin);
-        if (!match.hasMatch() || match.capturedStart() >= end)
+        srell::regex pattern(R"re(\bvar\s+)re" + name.toStdString() + R"re(\s*=\s*)re");
+        srell::match_results<const char *> matches;
+        srell::regex::contiguous_container_view view(content.constData() + begin, end - begin);
+        if (!pattern.search(view, matches))
             return;
-        const qsizetype value_end = content.indexOf(';', match.capturedEnd());
+        const qsizetype value_start = matches[0].second - content.data();
+        const qsizetype value_end = content.indexOf(';', value_start);
         if (value_end < 0 || value_end > end)
             return;
-        content.replace(match.capturedEnd(), value_end - match.capturedEnd(), value);
+        content.replace(value_start, value_end - value_start, value);
     };
     replace(variable, toJsonArray(current_data->signal_values[signal_index]));
     replace(browser_x_variables.value(path), toJsonArray(current_data->raw_idx));
@@ -1685,7 +1692,7 @@ void MainWindow::assignBrowserVariable(const QString &path, const QString &varia
 }
 
 // Describes the assigned signals, x-axis and cursor range for the page as a global `parquetplot` object.
-QString MainWindow::browserContextScript(const QString &path) const
+QByteArray MainWindow::browserContextScript(const QString &path) const
 {
     QJsonObject signals_object;
     const QMap<QString, QString> assignments = browser_assignments.value(path);
@@ -1701,7 +1708,7 @@ QString MainWindow::browserContextScript(const QString &path) const
     context["file"] = QFileInfo(current_file_path).fileName();
     context["xColumn"] = x_column_name;
     context["xIsTimestamp"] = assumeTimestampXColumn(x_column_name);
-    context["xVariable"] = browser_x_variables.value(path);
+    context["xVariable"] = browser_x_variables.value(path).data();
     context["signals"] = signals_object;
     if (cursors_valid)
         context["cursors"] = QJsonArray{std::min(cursor_x[0], cursor_x[1]), std::max(cursor_x[0], cursor_x[1])};
@@ -1709,18 +1716,19 @@ QString MainWindow::browserContextScript(const QString &path) const
         context["cursors"] = QJsonValue();
     // Neither is known from the recordings; pages ask the user if null.
     context["nominalFrequency"] = QJsonValue();
-    return "<script>\nvar parquetplot = " +
-           QString::fromUtf8(QJsonDocument(context).toJson(QJsonDocument::Compact)) + ";\n</script>\n";
+    return "<script>\nvar parquetplot = " + QJsonDocument(context).toJson(QJsonDocument::Compact) + ";\n</script>\n";
+}
+
+void MainWindow::serveBrowserFile(QIODevice *socket, const QString &path)
+{
+    QByteArray content = browser_files.value(path);
+    const qsizetype script = content.indexOf("<script", 0);
+    content.insert(script < 0 ? content.size() : script, browserContextScript(path));
+    expandServerSideIncludes(socket, content, path, 0);
 }
 
 void MainWindow::serveBrowserFile(const QString &path)
 {
-    if (!browser_files.contains(path))
-        return;
-    QString content = browser_files.value(path);
-    const qsizetype script = content.indexOf("<script", 0, Qt::CaseInsensitive);
-    content.insert(script < 0 ? content.size() : script, browserContextScript(path));
-    browser_response = expandServerSideIncludes(content, path, 0).toUtf8();
     if (!browser_server)
     {
         browser_server = new QTcpServer(this);
@@ -1736,7 +1744,16 @@ void MainWindow::serveBrowserFile(const QString &path)
                     socket->setProperty("request", request);
                     if (!request.contains("\r\n\r\n"))
                         return;
-                    if (request.startsWith("GET /favicon.ico "))
+                    static const srell::regex pattern(R"re(^GET\s+/(\S*)\s+)re");
+                    srell::regex::contiguous_container_view view(request.constData(), request.size());
+                    srell::match_results<const char*> matches;
+                    QUrl url;
+                    if (pattern.search(view, matches))
+                    {
+                        url.setPath(QString::fromStdString(matches[1].str()), QUrl::StrictMode);
+                    }
+                    const QString path = url.path();
+                    if (path == "favicon.ico")
                     {
                         QFile file(":/resources/io.github.selimct.ParquetPlot.svg");
                         file.open(QIODevice::ReadOnly);
@@ -1746,9 +1763,16 @@ void MainWindow::serveBrowserFile(const QString &path)
                                      "Content-Length: " + QByteArray::number(blob.size()) + "\r\n\r\n");
                         socket->write(blob);
                     }
+                    else if (browser_files.contains(path))
+                    {
+                        serveBrowserFile(socket, path);
+                    }
                     else
                     {
-                        socket->write(browser_response);
+                        QByteArray blob = "HTTP/1.1 404 Not Found\r\n"
+                                          "Content-Type: text/plain\r\n"
+                                          "Content-Length: 9\r\n\r\nNot Found";
+                        socket->write(blob);
                     }
                     socket->disconnectFromHost();
                 });
@@ -1760,7 +1784,7 @@ void MainWindow::serveBrowserFile(const QString &path)
         QMessageBox::critical(this, "Show in Browser", "Could not listen on port 8080:\n" + browser_server->errorString());
         return;
     }
-    QDesktopServices::openUrl(QUrl(QString("http://localhost:%1/").arg(browser_server->serverPort())));
+    QDesktopServices::openUrl(QUrl(QString("http://localhost:%1/%2").arg(browser_server->serverPort()).arg(path)));
 }
 
 std::vector<double> MainWindow::evaluateFormulaSignal(const QString &name, size_t row_count)
