@@ -287,6 +287,94 @@ var PP = (function()
         "@media print { .pp-settings, button, select, input { display: none !important; } canvas { break-inside: avoid; } }";
     document.head.appendChild(style);
 
+    // On-demand access to the signals of the loaded .parquet file via ParquetPlot's WebSocket:
+    //   PP.listSignals().then(function(list) { ... })          // { file, xColumn, xIsTimestamp, signals: { name: { unit, plotted } } }
+    //   PP.getSignal(name, "Float32Array").then(function(array) { ... })
+    // Valid array types: Int8Array, Uint8Array, Int16Array, Uint16Array, Int32Array, Uint32Array,
+    // BigInt64Array, BigUint64Array, Float32Array, Float64Array (default). Integer types receive
+    // NULL/NaN as 0 and out-of-range values clamped. Pass the x column name to get the x-axis values.
+    var ARRAY_TYPES = {
+        Int8Array: Int8Array, Uint8Array: Uint8Array, Int16Array: Int16Array, Uint16Array: Uint16Array,
+        Int32Array: Int32Array, Uint32Array: Uint32Array, BigInt64Array: BigInt64Array, BigUint64Array: BigUint64Array,
+        Float32Array: Float32Array, Float64Array: Float64Array
+    };
+    var socket = null, nextId = 1, pending = {}, awaitingBinary = [];
+
+    function connect()
+    {
+        if (socket)
+            return socket;
+        socket = new Promise(function(resolve, reject)
+        {
+            // ParquetPlot serves HTTP and WebSocket on the same port.
+            var ws = new WebSocket("ws://" + location.host + "/");
+            ws.binaryType = "arraybuffer";
+            ws.onopen = function() { resolve(ws); };
+            ws.onerror = function() { reject(new Error("Cannot connect to ParquetPlot.")); };
+            ws.onclose = function()
+            {
+                socket = null;
+                Object.keys(pending).forEach(function(id) { pending[id].reject(new Error("Connection to ParquetPlot closed.")); });
+                pending = {}; awaitingBinary = [];
+            };
+            ws.onmessage = function(event)
+            {
+                if (typeof event.data !== "string")
+                {
+                    var entry = awaitingBinary.shift();
+                    if (entry)
+                    {
+                        delete pending[entry.id];
+                        entry.resolve(new ARRAY_TYPES[entry.reply.arrayType](event.data));
+                    }
+                    return;
+                }
+                var reply = JSON.parse(event.data), request = pending[reply.id];
+                if (!request)
+                    return;
+                if (reply.type === "error")
+                {
+                    delete pending[reply.id];
+                    request.reject(new Error(reply.message));
+                }
+                else if (reply.type === "data")
+                    awaitingBinary.push({ id: reply.id, reply: reply, resolve: request.resolve });
+                else
+                {
+                    delete pending[reply.id];
+                    request.resolve(reply);
+                }
+            };
+        });
+        return socket;
+    }
+
+    function send(message)
+    {
+        return connect().then(function(ws)
+        {
+            return new Promise(function(resolve, reject)
+            {
+                message.id = nextId++;
+                pending[message.id] = { resolve: resolve, reject: reject };
+                ws.send(JSON.stringify(message));
+            });
+        });
+    }
+
+    function listSignals()
+    {
+        return send({ cmd: "list" });
+    }
+
+    function getSignal(name, arrayType)
+    {
+        arrayType = arrayType || "Float64Array";
+        if (!ARRAY_TYPES[arrayType])
+            return Promise.reject(new Error("Unsupported array type: " + arrayType));
+        return send({ cmd: "get", signal: name, arrayType: arrayType });
+    }
+
     return {
         context: ctx,
         isoFromMicroseconds: isoFromMicroseconds,
@@ -302,6 +390,8 @@ var PP = (function()
         phasors: phasors,
         plot: plot,
         settingsBar: settingsBar,
+        listSignals: listSignals,
+        getSignal: getSignal,
         COLORS: COLORS
     };
 })();

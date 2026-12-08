@@ -133,6 +133,9 @@ private:
     QMap<QString, QMap<QString, QString>> browser_assignments;
     QByteArray browserContextScript(const QString &path) const;
     class QTcpServer *browser_server = nullptr;
+    class QWebSocketServer *signal_socket_server = nullptr;
+    bool startSignalSocketServer();
+    void handleSignalSocketMessage(class QWebSocket *socket, const QString &message);
     void openDroppedBrowserFile(const QString &filename);
     void assignBrowserVariable(const QString &path, const QString &variable, int signal_index);
     void serveBrowserFile(QIODevice *socket, const QString &path);

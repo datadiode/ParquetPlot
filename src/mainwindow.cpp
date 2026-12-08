@@ -59,6 +59,8 @@
 #include <algorithm>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QWebSocketServer>
+#include <QWebSocket>
 #include <QDesktopServices>
 #include <QTimer>
 
@@ -1733,8 +1735,150 @@ void MainWindow::serveBrowserFile(QIODevice *socket, const QString &path)
     expandServerSideIncludes(socket, content, path, 0);
 }
 
+bool MainWindow::startSignalSocketServer()
+{
+    if (signal_socket_server)
+        return true;
+    if (!signal_socket_server)
+    {
+        signal_socket_server = new QWebSocketServer("ParquetPlot", QWebSocketServer::NonSecureMode, this);
+        connect(signal_socket_server, &QWebSocketServer::newConnection, this, [this]
+        {
+            while (QWebSocket *socket = signal_socket_server->nextPendingConnection())
+            {
+                // Only pages served by ParquetPlot itself may read signal data.
+                const QUrl origin(socket->origin());
+                if (!origin.isEmpty() && origin.host() != "localhost" && origin.host() != "127.0.0.1")
+                {
+                    socket->close(QWebSocketProtocol::CloseCodePolicyViolated);
+                    socket->deleteLater();
+                    continue;
+                }
+                connect(socket, &QWebSocket::disconnected, socket, &QObject::deleteLater);
+                connect(socket, &QWebSocket::textMessageReceived, this,
+                        [this, socket](const QString &message) { handleSignalSocketMessage(socket, message); });
+            }
+        });
+    }
+    // Upgrade requests arriving at the HTTP port are handed over via handleConnection().
+    return true;
+}
+
+// Requests are JSON text messages carrying an "id" echoed in the reply:
+//   {"id":1,"cmd":"list"} -> {"id":1,"type":"list","file":...,"xColumn":...,"xIsTimestamp":...,
+//                              "signals":{"<name>":{"unit":...|null,"plotted":bool},...}}
+//   {"id":2,"cmd":"get","signal":"<name>","arrayType":"Float64Array"}
+//       -> {"id":2,"type":"data","signal":...,"arrayType":...,"length":n} followed by one binary
+//          message holding n little-endian elements of the requested type.
+//   Errors are answered with {"id":...,"type":"error","message":...}.
+void MainWindow::handleSignalSocketMessage(QWebSocket *socket, const QString &message)
+{
+    const QJsonObject request = QJsonDocument::fromJson(message.toUtf8()).object();
+    QJsonObject reply;
+    reply["id"] = request.value("id");
+    const auto fail = [&](const QString &text)
+    {
+        reply["type"] = "error";
+        reply["message"] = text;
+        socket->sendTextMessage(QString::fromUtf8(QJsonDocument(reply).toJson(QJsonDocument::Compact)));
+    };
+    if (current_file_path.isEmpty())
+        return fail("No .parquet file is loaded.");
+    const QString cmd = request.value("cmd").toString();
+    if (cmd == "list")
+    {
+        QJsonObject signal_list;
+        try
+        {
+            for (const std::string &column : ParquetReader::columnNames(current_file_path.toStdString()))
+            {
+                const QString name = QString::fromStdString(column);
+                QJsonObject info;
+                const QString unit = signal_meas_unit.value(name);
+                info["unit"] = unit.isEmpty() ? QJsonValue() : QJsonValue(unit);
+                info["plotted"] = signal_column_names.contains(name);
+                signal_list[name] = info;
+            }
+        }
+        catch (const std::exception &e)
+        {
+            return fail(QString::fromUtf8(e.what()));
+        }
+        reply["type"] = "list";
+        reply["file"] = QFileInfo(current_file_path).fileName();
+        reply["xColumn"] = x_column_name;
+        reply["xIsTimestamp"] = assumeTimestampXColumn(x_column_name);
+        reply["signals"] = signal_list;
+        socket->sendTextMessage(QString::fromUtf8(QJsonDocument(reply).toJson(QJsonDocument::Compact)));
+        return;
+    }
+    if (cmd != "get")
+        return fail("Unknown command: " + cmd);
+
+    const QString name = request.value("signal").toString();
+    const QString array_type = request.value("arrayType").toString("Float64Array");
+    std::vector<double> values;
+    if (name == x_column_name && current_data)
+        values = current_data->raw_idx;
+    else if (const qsizetype index = signal_column_names.indexOf(name);
+             index >= 0 && current_data && index < static_cast<qsizetype>(current_data->signal_values.size()))
+        values = current_data->signal_values[index];
+    else
+    {
+        try
+        {
+            values = ParquetReader::read(current_file_path.toStdString(), x_column_name.toStdString(),
+                                         {name.toStdString()}, {})->signal_values.front();
+        }
+        catch (const std::exception &e)
+        {
+            return fail(QString::fromUtf8(e.what()));
+        }
+    }
+
+    QByteArray blob;
+    const auto convert = [&]<typename T>()
+    {
+        blob.resize(static_cast<qsizetype>(values.size() * sizeof(T)));
+        T *out = reinterpret_cast<T *>(blob.data());
+        for (size_t i = 0; i < values.size(); ++i)
+        {
+            const double v = values[i];
+            if constexpr (std::is_floating_point_v<T>)
+                out[i] = static_cast<T>(v);
+            else if (std::isnan(v))
+                out[i] = 0;
+            else if (v >= static_cast<double>(std::numeric_limits<T>::max()))
+                out[i] = std::numeric_limits<T>::max();
+            else if (v <= static_cast<double>(std::numeric_limits<T>::lowest()))
+                out[i] = std::numeric_limits<T>::lowest();
+            else
+                out[i] = static_cast<T>(v);
+        }
+    };
+    if (array_type == "Int8Array") convert.operator()<qint8>();
+    else if (array_type == "Uint8Array") convert.operator()<quint8>();
+    else if (array_type == "Int16Array") convert.operator()<qint16>();
+    else if (array_type == "Uint16Array") convert.operator()<quint16>();
+    else if (array_type == "Int32Array") convert.operator()<qint32>();
+    else if (array_type == "Uint32Array") convert.operator()<quint32>();
+    else if (array_type == "BigInt64Array") convert.operator()<qint64>();
+    else if (array_type == "BigUint64Array") convert.operator()<quint64>();
+    else if (array_type == "Float32Array") convert.operator()<float>();
+    else if (array_type == "Float64Array") convert.operator()<double>();
+    else return fail("Unsupported array type: " + array_type);
+
+    reply["type"] = "data";
+    reply["signal"] = name;
+    reply["arrayType"] = array_type;
+    reply["length"] = static_cast<qint64>(values.size());
+    socket->sendTextMessage(QString::fromUtf8(QJsonDocument(reply).toJson(QJsonDocument::Compact)));
+    socket->sendBinaryMessage(blob);
+}
+
 void MainWindow::serveBrowserFile(const QString &path)
 {
+    startSignalSocketServer();
     if (!browser_server)
     {
         browser_server = new QTcpServer(this);
@@ -1746,10 +1890,20 @@ void MainWindow::serveBrowserFile(const QString &path)
                 // Answer once the request header is complete; the file carries its own response header.
                 connect(socket, &QTcpSocket::readyRead, socket, [this, socket]
                 {
-                    const QByteArray request = socket->property("request").toByteArray() + socket->readAll();
-                    socket->setProperty("request", request);
+                    // Peek so a WebSocket handshake stays buffered for QWebSocketServer.
+                    const QByteArray request = socket->peek(socket->bytesAvailable());
                     if (!request.contains("\r\n\r\n"))
                         return;
+                    static const QRegularExpression upgrade(R"re(\r\nUpgrade:\s*websocket\s*\r\n)re",
+                                                            QRegularExpression::CaseInsensitiveOption);
+                    if (upgrade.match(QString::fromLatin1(request)).hasMatch())
+                    {
+                        socket->disconnect(this);
+                        socket->disconnect(socket);
+                        signal_socket_server->handleConnection(socket);
+                        return;
+                    }
+                    socket->readAll();
                     static const srell::regex pattern(R"re(^GET\s+/(\S*)\s+)re");
                     srell::regex::contiguous_container_view view(request.constData(), request.size());
                     srell::match_results<const char*> matches;
