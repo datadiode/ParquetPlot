@@ -88,7 +88,7 @@ var PP = (function()
 
     function isAssigned(values)
     {
-        return Array.isArray(values) && values.length > 1 && values[0] !== "x" && values[0] !== "y";
+        return (Array.isArray(values) || ArrayBuffer.isView(values)) && values.length > 1 && values[0] !== "x" && values[0] !== "y";
     }
 
     function fft(re, im)
@@ -362,9 +362,10 @@ var PP = (function()
         });
     }
 
-    function listSignals()
+    // Optional names restrict the reply to those signals.
+    function listSignals(names)
     {
-        return send({ cmd: "list" });
+        return send(names ? { cmd: "list", signals: names } : { cmd: "list" });
     }
 
     function getSignal(name, arrayType)
@@ -373,6 +374,32 @@ var PP = (function()
         if (!ARRAY_TYPES[arrayType])
             return Promise.reject(new Error("Unsupported array type: " + arrayType));
         return send({ cmd: "get", signal: name, arrayType: arrayType });
+    }
+
+    // Reads <variable>=<signal name> pairs from the URL query, fetches each signal and the x-axis
+    // via the WebSocket, and assigns them to the given global variables (x to ctx.xVariable).
+    // Also fills ctx.signals so signalName() and unit() work. Resolves with the assigned variable names.
+    function loadQueryVariables(variables, arrayType)
+    {
+        var params = new URLSearchParams(location.search), assigned = [];
+        variables.forEach(function(v) { if (params.get(v)) assigned.push(v); });
+        if (assigned.length === 0)
+            return Promise.resolve([]);
+        return listSignals(assigned.map(function(v) { return params.get(v); })).then(function(list)
+        {
+            ctx.file = list.file;
+            ctx.xColumn = list.xColumn;
+            ctx.xIsTimestamp = list.xIsTimestamp;
+            var requests = assigned.map(function(v)
+            {
+                var name = params.get(v), info = list.signals[name] || {};
+                ctx.signals[v] = { name: name, unit: info.unit || null };
+                return getSignal(name, arrayType).then(function(array) { window[v] = array; });
+            });
+            if (ctx.xVariable)
+                requests.push(getSignal(list.xColumn, "Float64Array").then(function(array) { window[ctx.xVariable] = array; }));
+            return Promise.all(requests);
+        }).then(function() { return assigned; });
     }
 
     return {
@@ -392,6 +419,7 @@ var PP = (function()
         settingsBar: settingsBar,
         listSignals: listSignals,
         getSignal: getSignal,
+        loadQueryVariables: loadQueryVariables,
         COLORS: COLORS
     };
 })();

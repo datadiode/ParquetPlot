@@ -1,0 +1,94 @@
+HTTP/1.0 200 OK
+Content-Type: text/html; charset=utf-8
+
+<!DOCTYPE html>
+<script></script>
+
+<title>Signal Dictionary</title>
+<style>
+body { font-family: sans-serif; margin: 12px; }
+#info { margin: 8px 0; color: #444; }
+table { border-collapse: collapse; }
+th, td { border: 1px solid #ccc; padding: 3px 8px; text-align: left; }
+th { background: #f0f0f0; cursor: pointer; position: sticky; top: 0; }
+td.num { text-align: right; }
+tr.plotted td { font-weight: bold; }
+</style>
+
+<div id="settings"></div>
+<div><label>Filter <input id="filter" placeholder="regular expression" style="width:20em"></label></div>
+<div id="info">Requesting signal list from ParquetPlot...</div>
+<table id="table">
+<thead><tr><th data-key="index">#</th><th data-key="group">Group</th><th data-key="signal">Signal</th><th data-key="unit">Unit</th><th data-key="plotted">Plotted</th></tr></thead>
+<tbody></tbody>
+</table>
+
+<!--#include file="parquetplot-lib.snippet" -->
+
+<script>
+var rows = [], sortKey = "index", sortAscending = true;
+
+function escapeHtml(text)
+{
+    return String(text).replace(/[&<>"']/g, function(c)
+    {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c];
+    });
+}
+
+function render()
+{
+    var info = document.getElementById("info");
+    var pattern = null;
+    try { pattern = new RegExp(document.getElementById("filter").value, "i"); }
+    catch (e) { info.textContent = "Invalid filter: " + e.message; return; }
+    var visible = rows.filter(function(r) { return pattern.test(r.name) || pattern.test(r.unit); });
+    visible.sort(function(a, b)
+    {
+        var x = a[sortKey], y = b[sortKey];
+        var result = typeof x === "number" ? x - y : String(x).localeCompare(String(y));
+        return sortAscending ? result : -result;
+    });
+    document.querySelector("#table tbody").innerHTML = visible.map(function(r)
+    {
+        return "<tr" + (r.plotted ? " class='plotted'" : "") + "><td class='num'>" + r.index + "</td><td>" +
+            escapeHtml(r.group) + "</td><td>" + escapeHtml(r.signal) + "</td><td>" + escapeHtml(r.unit) +
+            "</td><td>" + (r.plotted ? "yes" : "") + "</td></tr>";
+    }).join("");
+    info.textContent = visible.length + " of " + rows.length + " signals" +
+        (PP.context.file ? " in " + PP.context.file : "") + ".";
+}
+
+PP.listSignals().then(function(list)
+{
+    PP.context.file = list.file;
+    rows = Object.keys(list.signals).map(function(name, i)
+    {
+        var s = list.signals[name], cut = name.lastIndexOf("|");
+        return {
+            index: i + 1,
+            name: name,
+            group: cut < 0 ? "" : name.substring(0, cut),
+            signal: name.substring(cut + 1),
+            unit: s.unit || "",
+            plotted: s.plotted ? 1 : 0
+        };
+    });
+    render();
+}).catch(function(error)
+{
+    document.getElementById("info").textContent = "Cannot list signals: " + error.message;
+});
+
+document.getElementById("filter").oninput = render;
+document.querySelectorAll("#table th").forEach(function(th)
+{
+    th.onclick = function()
+    {
+        sortAscending = sortKey === th.dataset.key ? !sortAscending : true;
+        sortKey = th.dataset.key;
+        render();
+    };
+});
+PP.settingsBar(document.getElementById("settings"), [], render);
+</script>

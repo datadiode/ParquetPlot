@@ -61,6 +61,7 @@
 #include <QTcpSocket>
 #include <QWebSocketServer>
 #include <QWebSocket>
+#include <QUrlQuery>
 #include <QDesktopServices>
 #include <QTimer>
 
@@ -899,7 +900,6 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
 {
     try
     {
-        const std::vector<std::string> column_names = ParquetReader::columnNames(filename.toStdString());
         if (column_names.empty())
         {
             throw std::runtime_error("The parquet file has no columns");
@@ -1494,6 +1494,10 @@ void MainWindow::openDroppedParquetFile(const QString &filename)
     try
     {
         const std::string path = filename.toStdString();
+
+        column_names.clear();
+        column_names = ParquetReader::columnNames(path);
+
         if (ParquetReader::hasMetadataTime(path))
         {
             x_column_name = QString::fromUtf8(ParquetReader::kMetadataTimeColumn);
@@ -1510,7 +1514,6 @@ void MainWindow::openDroppedParquetFile(const QString &filename)
         QApplication::setOverrideCursor(Qt::WaitCursor);
         QScopeGuard restoreOverrideCursor(QApplication::restoreOverrideCursor);
 
-        const std::vector<std::string> column_names = ParquetReader::columnNames(path);
         std::shared_ptr<ParquetData> data =
             ParquetReader::read(path, x_column_name.toStdString(), {}, {});
 
@@ -1678,6 +1681,10 @@ void MainWindow::assignBrowserVariable(const QString &path, const QString &varia
         signal_index >= static_cast<int>(current_data->signal_values.size()))
         return;
     QByteArray &content = browser_files[path];
+    browser_assignments[path].insert(variable, signal_column_names.value(signal_index));
+    // Pages built on parquetplot-lib.snippet fetch their data via the WebSocket, as named in the URL query.
+    if (content.contains("parquetplot-lib.snippet"))
+        return;
     const auto replace = [&content](const QString &name, const QByteArray &value)
     {
         const auto [begin, end] = firstScriptSection(content);
@@ -1696,7 +1703,6 @@ void MainWindow::assignBrowserVariable(const QString &path, const QString &varia
     };
     replace(variable, toJsonArray(current_data->signal_values[signal_index]));
     replace(browser_x_variables.value(path), toJsonArray(current_data->raw_idx));
-    browser_assignments[path].insert(variable, signal_column_names.value(signal_index));
 }
 
 // Describes the assigned signals, x-axis and cursor range for the page as a global `parquetplot` object.
@@ -1765,8 +1771,8 @@ bool MainWindow::startSignalSocketServer()
 }
 
 // Requests are JSON text messages carrying an "id" echoed in the reply:
-//   {"id":1,"cmd":"list"} -> {"id":1,"type":"list","file":...,"xColumn":...,"xIsTimestamp":...,
-//                              "signals":{"<name>":{"unit":...|null,"plotted":bool},...}}
+//   {"id":1,"cmd":"list"[,"signals":["<name>",...]]} -> {"id":1,"type":"list","file":...,"xColumn":...,"xIsTimestamp":...,
+//                              "signals":{"<name>":{"unit":...|null,"plotted":bool},...}} (only the named ones if given)
 //   {"id":2,"cmd":"get","signal":"<name>","arrayType":"Float64Array"}
 //       -> {"id":2,"type":"data","signal":...,"arrayType":...,"length":n} followed by one binary
 //          message holding n little-endian elements of the requested type.
@@ -1787,12 +1793,19 @@ void MainWindow::handleSignalSocketMessage(QWebSocket *socket, const QString &me
     const QString cmd = request.value("cmd").toString();
     if (cmd == "list")
     {
+        // Optional "signals":[names] restricts the reply to those columns.
+        const QJsonValue filter = request.value("signals");
+        QSet<QString> wanted;
+        for (const QJsonValue &value : filter.toArray())
+            wanted.insert(value.toString());
         QJsonObject signal_list;
         try
         {
-            for (const std::string &column : ParquetReader::columnNames(current_file_path.toStdString()))
+            for (const std::string &column : column_names)
             {
                 const QString name = QString::fromStdString(column);
+                if (filter.isArray() && !wanted.contains(name))
+                    continue;
                 QJsonObject info;
                 const QString unit = signal_meas_unit.value(name);
                 info["unit"] = unit.isEmpty() ? QJsonValue() : QJsonValue(unit);
@@ -1891,26 +1904,28 @@ void MainWindow::serveBrowserFile(const QString &path)
                 connect(socket, &QTcpSocket::readyRead, socket, [this, socket]
                 {
                     // Peek so a WebSocket handshake stays buffered for QWebSocketServer.
-                    const QByteArray request = socket->peek(socket->bytesAvailable());
+                    const qint64 bytesAvailable = socket->bytesAvailable();
+                    const QByteArray request = socket->peek(bytesAvailable);
                     if (!request.contains("\r\n\r\n"))
                         return;
-                    static const QRegularExpression upgrade(R"re(\r\nUpgrade:\s*websocket\s*\r\n)re",
-                                                            QRegularExpression::CaseInsensitiveOption);
-                    if (upgrade.match(QString::fromLatin1(request)).hasMatch())
+                    srell::regex::contiguous_container_view view(request.constData(), request.size());
+                    srell::match_results<const char*> matches;
+                    static const srell::regex upgrade(R"re(\r\nUpgrade:\s*websocket\s*\r\n)re", srell::regex::icase);
+                    if (upgrade.search(view, matches))
                     {
                         socket->disconnect(this);
                         socket->disconnect(socket);
                         signal_socket_server->handleConnection(socket);
                         return;
                     }
-                    socket->readAll();
+                    socket->skip(bytesAvailable);
                     static const srell::regex pattern(R"re(^GET\s+/(\S*)\s+)re");
-                    srell::regex::contiguous_container_view view(request.constData(), request.size());
-                    srell::match_results<const char*> matches;
                     QUrl url;
                     if (pattern.search(view, matches))
                     {
-                        url.setPath(QString::fromStdString(matches[1].str()), QUrl::StrictMode);
+                        // Drop the query (variable assignments, evaluated by the page script).
+                        const QString target = QString::fromStdString(matches[1].str());
+                        url.setPath(target.section('?', 0, 0), QUrl::StrictMode);
                     }
                     const QString path = url.path();
                     if (path == "favicon.ico")
@@ -1944,7 +1959,15 @@ void MainWindow::serveBrowserFile(const QString &path)
         QMessageBox::critical(this, "Show in Browser", "Could not listen on port 8080:\n" + browser_server->errorString());
         return;
     }
-    QDesktopServices::openUrl(QUrl(QString("http://localhost:%1/%2").arg(browser_server->serverPort()).arg(path)));
+    QUrlQuery query;
+    const QMap<QString, QString> assignments = browser_assignments.value(path);
+    for (auto it = assignments.begin(); it != assignments.end(); ++it)
+        query.addQueryItem(QString::fromUtf8(QUrl::toPercentEncoding(it.key())),
+                           QString::fromUtf8(QUrl::toPercentEncoding(it.value())));
+    QString target = QString("http://localhost:%1/%2").arg(browser_server->serverPort()).arg(path);
+    if (!query.isEmpty())
+        target += '?' + query.toString(QUrl::FullyEncoded);
+    QDesktopServices::openUrl(QUrl(target));
 }
 
 std::vector<double> MainWindow::evaluateFormulaSignal(const QString &name, size_t row_count)

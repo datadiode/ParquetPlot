@@ -1,6 +1,7 @@
 HTTP/1.0 200 OK
 Content-Type: text/html; charset=utf-8
 
+<!DOCTYPE html>
 <script>
 var times = ["x"];
 var a = ["y"];
@@ -8,7 +9,6 @@ var b = ["y"];
 var c = ["y"];
 </script>
 
-<!DOCTYPE html>
 <title>RMS, Phasors and Symmetrical Components</title>
 <style>
 body { font-family: sans-serif; margin: 12px; }
@@ -119,7 +119,16 @@ function update()
         (unit ? " " + unit : "") + ", unbalance " + unb[last].toFixed(2) + " %";
 }
 
-PP.settingsBar(document.getElementById("settings"), PHASES, update);
-window.onload = update;
+window.onload = function()
+{
+    PP.loadQueryVariables(PHASES).catch(function(error)
+    {
+        document.getElementById("info").textContent = "Cannot load signals: " + error.message;
+    }).then(function()
+    {
+        PP.settingsBar(document.getElementById("settings"), PHASES, update);
+        update();
+    });
+};
 window.onresize = update;
 </script>

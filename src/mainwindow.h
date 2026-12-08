@@ -185,6 +185,7 @@ private:
     QList<QCPGraph *> target_graphs;
     QString current_file_path;
     QString x_column_name = "raw_idx";
+    std::vector<std::string> column_names;
     QStringList signal_column_names = {"ecg1_raw", "puls_raw"};
     QStringList trigger_column_names = {"target"};
     QMap<QString, QColor> custom_plot_colors;

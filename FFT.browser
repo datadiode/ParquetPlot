@@ -1,12 +1,12 @@
 HTTP/1.0 200 OK
 Content-Type: text/html; charset=utf-8
 
+<!DOCTYPE html>
 <script>
 var times = ["x"];
 var values = ["y"];
 </script>
 
-<!DOCTYPE html>
 <title>FFT</title>
 <style>
 body { font-family: sans-serif; margin: 12px; }
@@ -85,8 +85,17 @@ function update()
         { xlabel: "frequency [Hz]", ylabel: db ? "magnitude [dB]" : (unit ? "magnitude [" + unit + "]" : "magnitude") });
 }
 
-PP.settingsBar(document.getElementById("settings"), ["values"], update);
-window.onload = update;
+window.onload = function()
+{
+    PP.loadQueryVariables(["values"]).catch(function(error)
+    {
+        document.getElementById("info").textContent = "Cannot load signals: " + error.message;
+    }).then(function()
+    {
+        PP.settingsBar(document.getElementById("settings"), ["values"], update);
+        update();
+    });
+};
 window.onresize = update;
 ["window", "dc", "db"].forEach(function(id) { document.getElementById(id).onchange = update; });
 </script>
