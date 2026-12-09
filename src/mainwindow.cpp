@@ -1887,6 +1887,8 @@ void MainWindow::handleSignalSocketMessage(QWebSocket *socket, const QString &me
     reply["length"] = static_cast<qint64>(values.size());
     socket->sendTextMessage(QString::fromUtf8(QJsonDocument(reply).toJson(QJsonDocument::Compact)));
     socket->sendBinaryMessage(blob);
+    // Push the reply out now rather than when the event loop is next idle, so clients see progress.
+    socket->flush();
 }
 
 void MainWindow::serveBrowserFile(const QString &path)

@@ -1,0 +1,430 @@
+HTTP/1.0 200 OK
+Content-Type: text/html; charset=utf-8
+
+<!DOCTYPE html>
+<script></script>
+
+<title>COMTRADE / CSV Export</title>
+<style>
+body { font-family: sans-serif; margin: 12px; }
+#info { margin: 8px 0; color: #444; white-space: pre-line; }
+.options label { margin-right: 16px; }
+table { border-collapse: collapse; margin-top: 8px; }
+th, td { border: 1px solid #ccc; padding: 2px 8px; text-align: left; }
+th { background: #f0f0f0; position: sticky; top: 0; }
+input.unit { width: 5em; }
+</style>
+
+<div id="settings"></div>
+<div class="options">
+<label>Format
+<select id="format">
+<option value="cfg1999">COMTRADE 1999 (.cfg + .dat)</option>
+<option value="cff2013">COMTRADE 2013 (.cff)</option>
+<option value="csv">CSV</option>
+</select></label>
+<label>Data
+<select id="dataType">
+<option value="BINARY">binary</option>
+<option value="ASCII">ASCII</option>
+</select></label>
+<label>Station <input id="station" value="ParquetPlot"></label>
+<label>Device <input id="device"></label>
+<button id="export">Export</button>
+</div>
+<div class="options">
+<label>Filter <input id="filter" placeholder="regular expression" style="width:20em"></label>
+<button id="selectVisible">Select visible</button>
+<button id="selectNone">Select none</button>
+<button id="selectPlotted">Select plotted</button>
+</div>
+<div id="info">Requesting signal list from ParquetPlot...</div>
+<div id="progressBox" style="display:none"><progress id="progress" max="1" value="0" style="width:30em"></progress> <span id="progressText"></span> <button id="cancel">Cancel</button></div>
+<table id="table">
+<thead><tr><th></th><th>Signal</th><th>Unit</th><th>Channel type</th><th>Plotted</th></tr></thead>
+<tbody></tbody>
+</table>
+
+<!--#include file="parquetplot-lib.snippet" -->
+
+<script>
+// Exports selected signals of the loaded .parquet file as COMTRADE (IEEE C37.111-1999 / -2013) or CSV.
+// Analog channels are scaled to 16-bit integers (value = a * sample + b); digital channels carry 0/1.
+// "auto" channel type makes a signal digital if all its values are 0, 1 or missing.
+
+var list = null, rows = [];
+
+function escapeHtml(text)
+{
+    return String(text).replace(/[&<>"']/g, function(c)
+    {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c];
+    });
+}
+
+function setInfo(text) { document.getElementById("info").textContent = text; }
+
+// Progress across the export phases: reading (0..0.5), analysing (0.5..0.6), writing (0.6..1).
+var cancelled = false, lastYield = 0;
+function progress(fraction, text)
+{
+    document.getElementById("progress").value = fraction;
+    document.getElementById("progressText").textContent = Math.round(fraction * 100) + " % " + text;
+}
+
+// Lets the browser repaint about 10 times a second during long loops.
+function breathe()
+{
+    if (cancelled)
+        return Promise.reject(new Error("Cancelled."));
+    var now = performance.now();
+    if (now - lastYield < 100)
+        return null;
+    lastYield = now;
+    return new Promise(function(resolve) { setTimeout(resolve, 0); });
+}
+
+function render()
+{
+    var pattern;
+    try { pattern = new RegExp(document.getElementById("filter").value, "i"); }
+    catch (e) { setInfo("Invalid filter: " + e.message); return; }
+    rows.forEach(function(r) { r.visible = pattern.test(r.name) || pattern.test(r.unit); });
+    document.querySelector("#table tbody").innerHTML = rows.map(function(r, i)
+    {
+        if (!r.visible)
+            return "";
+        return "<tr><td><input type='checkbox' data-i='" + i + "'" + (r.selected ? " checked" : "") + "></td><td>" +
+            escapeHtml(r.name) + "</td><td><input class='unit' data-i='" + i + "' value='" + escapeHtml(r.unit) + "'></td><td>" +
+            "<select data-i='" + i + "'>" + ["auto", "analog", "digital"].map(function(k)
+            {
+                return "<option" + (r.kind === k ? " selected" : "") + ">" + k + "</option>";
+            }).join("") + "</select></td><td>" + (r.plotted ? "yes" : "") + "</td></tr>";
+    }).join("");
+    var selected = rows.filter(function(r) { return r.selected; }).length;
+    setInfo(selected + " of " + rows.length + " signals selected" + (list ? " in " + list.file : "") + ".");
+}
+
+document.querySelector("#table tbody").addEventListener("change", function(e)
+{
+    var r = rows[+e.target.dataset.i];
+    if (!r) return;
+    if (e.target.type === "checkbox") r.selected = e.target.checked;
+    else if (e.target.tagName === "SELECT") r.kind = e.target.value;
+    else r.unit = e.target.value;
+    if (e.target.type === "checkbox") render();
+});
+document.getElementById("filter").oninput = render;
+document.getElementById("selectVisible").onclick = function() { rows.forEach(function(r) { if (r.visible) r.selected = true; }); render(); };
+document.getElementById("selectNone").onclick = function() { rows.forEach(function(r) { r.selected = false; }); render(); };
+document.getElementById("selectPlotted").onclick = function() { rows.forEach(function(r) { r.selected = !!r.plotted; }); render(); };
+document.getElementById("format").onchange = function()
+{
+    document.getElementById("dataType").disabled = this.value === "csv";
+};
+
+// COMTRADE text fields must not contain commas; ids are limited to 64 characters (keep the tail).
+function field(text, limit)
+{
+    text = String(text || "").replace(/[,\r\n]/g, " ");
+    return limit && text.length > limit ? text.substring(text.length - limit) : text;
+}
+
+function pad(n, width) { return String(n).padStart(width || 2, "0"); }
+
+// dd/mm/yyyy,hh:mm:ss.ssssss from microseconds since epoch (UTC).
+function comtradeTime(us)
+{
+    var seconds = Math.floor(us / 1e6), micros = Math.round(us - seconds * 1e6);
+    if (micros >= 1e6) { seconds += 1; micros -= 1e6; }
+    var d = new Date(seconds * 1000);
+    return pad(d.getUTCDate()) + "/" + pad(d.getUTCMonth() + 1) + "/" + d.getUTCFullYear() + "," +
+        pad(d.getUTCHours()) + ":" + pad(d.getUTCMinutes()) + ":" + pad(d.getUTCSeconds()) + "." + pad(micros, 6);
+}
+
+function download(name, parts, type)
+{
+    var url = URL.createObjectURL(new Blob(parts, { type: type || "application/octet-stream" }));
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function() { URL.revokeObjectURL(url); }, 60000);
+}
+
+function baseName()
+{
+    return (list.file || "export").replace(/(\.parquet)?(\.gz)?$/i, "");
+}
+
+// Fetches x and the selected signals, restricted to the cursor range if enabled.
+function fetchData(selected)
+{
+    var requests = [PP.getSignal(list.xColumn, "Float64Array")].concat(selected.map(function(r)
+    {
+        return PP.getSignal(r.name, "Float64Array");
+    }));
+    var done = 0;
+    requests.forEach(function(p) { p.then(function() { ++done; progress(0.5 * done / requests.length, "reading signal " + done + " of " + requests.length); }); });
+    return Promise.all(requests).then(function(arrays)
+    {
+        var x = arrays[0], first = 0, last = x.length;
+        var cursors = PP.context.cursors, box = document.getElementById("pp-cursors");
+        if (cursors && box && box.checked)
+        {
+            while (first < last && !(x[first] >= cursors[0])) ++first;
+            while (last > first && !(x[last - 1] <= cursors[1])) --last;
+        }
+        return {
+            x: x.subarray(first, last),
+            values: arrays.slice(1).map(function(a) { return a.subarray(first, last); })
+        };
+    });
+}
+
+async function exportCsv(selected, data)
+{
+    var n = data.x.length, lines = new Array(n + 1);
+    lines[0] = [PP.context.xIsTimestamp ? "time" : list.xColumn].concat(selected.map(function(r)
+    {
+        var name = r.unit ? r.name + " [" + r.unit + "]" : r.name;
+        return "\"" + name.replace(/"/g, "\"\"") + "\"";
+    })).join(",");
+    for (var i = 0; i < n; ++i)
+    {
+        var pause = breathe();
+        if (pause) { progress(0.6 + 0.4 * i / n, "writing sample " + i + " of " + n); await pause; }
+        var cells = [PP.context.xIsTimestamp ? PP.isoFromMicroseconds(data.x[i]) : data.x[i]];
+        for (var c = 0; c < data.values.length; ++c)
+        {
+            var v = data.values[c][i];
+            cells.push(isFinite(v) ? v : "");
+        }
+        lines[i + 1] = cells.join(",");
+    }
+    download(baseName() + ".csv", [lines.join("\r\n") + "\r\n"], "text/csv");
+    setInfo("Exported " + selected.length + " signals with " + n + " samples as CSV.");
+}
+
+async function exportComtrade(selected, data, revision, dataType)
+{
+    var n = data.x.length;
+    if (n < 1)
+        throw new Error("No samples in the selected range.");
+    var usPerX = PP.secondsPerX() * 1e6;
+    var t0 = data.x[0];
+
+    // Classify channels and determine scaling (-32768 marks missing samples in binary files).
+    var analog = [], digital = [];
+    for (var s = 0; s < selected.length; ++s)
+    {
+        var pause = breathe();
+        if (pause) { progress(0.5 + 0.1 * s / selected.length, "analysing signal " + (s + 1) + " of " + selected.length); await pause; }
+        var r = selected[s], v = data.values[s], kind = r.kind;
+        if (kind === "auto")
+        {
+            kind = "digital";
+            for (var k = 0; k < v.length; ++k)
+                if (isFinite(v[k]) && v[k] !== 0 && v[k] !== 1) { kind = "analog"; break; }
+        }
+        (kind === "digital" ? digital : analog).push({ row: r, values: v });
+    }
+
+    analog.forEach(function(ch)
+    {
+        var min = Infinity, max = -Infinity;
+        for (var k = 0; k < n; ++k)
+            if (isFinite(ch.values[k])) { min = Math.min(min, ch.values[k]); max = Math.max(max, ch.values[k]); }
+        if (!isFinite(min)) { min = 0; max = 0; }
+        ch.b = (max + min) / 2;
+        ch.a = max > min ? (max - min) / 65534 : 1;
+        ch.min = -32767; ch.max = 32767;
+    });
+
+    // Timestamps are uint32 in binary files; grow the multiplier if the record is too long.
+    var spanUs = (data.x[n - 1] - t0) * usPerX;
+    var timemult = Math.max(1, Math.ceil(spanUs / 4e9));
+    var dt = n > 1 ? spanUs / (n - 1) : 0;
+    var uniform = true;
+    for (var k = 1; k < n && uniform; ++k)
+        uniform = Math.abs((data.x[k] - data.x[k - 1]) * usPerX - dt) <= Math.max(1, dt * 1e-3);
+
+    var startUs = PP.context.xIsTimestamp ? t0 : Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()) * 1000;
+    var cursors = PP.context.cursors;
+    var triggerUs = startUs;
+    if (PP.context.xIsTimestamp && cursors && cursors[0] >= t0 && cursors[0] <= data.x[n - 1])
+        triggerUs = cursors[0];
+
+    var cfg = [];
+    cfg.push(field(document.getElementById("station").value || "ParquetPlot") + "," +
+        field(document.getElementById("device").value || list.file) + "," + revision);
+    cfg.push((analog.length + digital.length) + "," + analog.length + "A," + digital.length + "D");
+    analog.forEach(function(ch, i)
+    {
+        cfg.push([i + 1, field(ch.row.name, 64), "", "", field(ch.row.unit, 32), ch.a, ch.b, 0, ch.min, ch.max, 1, 1, "P"].join(","));
+    });
+    digital.forEach(function(ch, i)
+    {
+        cfg.push([i + 1, field(ch.row.name, 64), "", "", 0].join(","));
+    });
+    cfg.push(String(PP.nominalFrequency()));
+    if (uniform && dt > 0)
+    {
+        cfg.push("1");
+        cfg.push((1e6 / dt) + "," + n);
+    }
+    else
+    {
+        cfg.push("0");
+        cfg.push("0," + n);
+    }
+    cfg.push(comtradeTime(startUs));
+    cfg.push(comtradeTime(triggerUs));
+    cfg.push(dataType);
+    cfg.push(String(timemult));
+    if (revision === 2013)
+    {
+        cfg.push("+0h00,+0h00");
+        cfg.push("0,0");
+    }
+    var cfgText = cfg.join("\r\n") + "\r\n";
+
+    var digitalWords = Math.ceil(digital.length / 16);
+    var datParts;
+    if (dataType === "BINARY")
+    {
+        var recordSize = 8 + 2 * analog.length + 2 * digitalWords;
+        var buffer = new ArrayBuffer(recordSize * n), view = new DataView(buffer);
+        for (var i = 0, o = 0; i < n; ++i)
+        {
+            var pause = breathe();
+            if (pause) { progress(0.6 + 0.4 * i / n, "writing sample " + i + " of " + n); await pause; }
+            view.setUint32(o, i + 1, true);
+            view.setUint32(o + 4, Math.round((data.x[i] - t0) * usPerX / timemult), true);
+            o += 8;
+            for (var c = 0; c < analog.length; ++c, o += 2)
+            {
+                var ch = analog[c], v = ch.values[i];
+                view.setInt16(o, isFinite(v) ? Math.max(-32767, Math.min(32767, Math.round((v - ch.b) / ch.a))) : -32768, true);
+            }
+            for (var w = 0; w < digitalWords; ++w, o += 2)
+            {
+                var word = 0;
+                for (var bit = 0; bit < 16 && w * 16 + bit < digital.length; ++bit)
+                    if (digital[w * 16 + bit].values[i] >= 0.5) word |= 1 << bit;
+                view.setUint16(o, word, true);
+            }
+        }
+        datParts = [buffer];
+    }
+    else
+    {
+        var lines = new Array(n);
+        for (var i = 0; i < n; ++i)
+        {
+            var pause = breathe();
+            if (pause) { progress(0.6 + 0.4 * i / n, "writing sample " + i + " of " + n); await pause; }
+            var cells = [i + 1, Math.round((data.x[i] - t0) * usPerX / timemult)];
+            for (var c = 0; c < analog.length; ++c)
+            {
+                var ch = analog[c], v = ch.values[i];
+                cells.push(isFinite(v) ? Math.round((v - ch.b) / ch.a) : (revision === 2013 ? "" : 99999));
+            }
+            for (var d = 0; d < digital.length; ++d)
+                cells.push(digital[d].values[i] >= 0.5 ? 1 : 0);
+            lines[i] = cells.join(",");
+        }
+        datParts = [lines.join("\r\n") + "\r\n"];
+    }
+
+    var name = baseName();
+    if (revision === 2013)
+    {
+        var datSize = datParts[0].byteLength !== undefined ? datParts[0].byteLength : new Blob(datParts).size;
+        download(name + ".cff", [
+            "--- file type: CFG ---\r\n", cfgText,
+            "--- file type: INF ---\r\n",
+            "--- file type: HDR ---\r\n",
+            "--- file type: DAT " + dataType + (dataType === "BINARY" ? ": " + datSize : "") + " ---\r\n"
+        ].concat(datParts));
+    }
+    else
+    {
+        download(name + ".cfg", [cfgText], "text/plain");
+        download(name + ".dat", datParts);
+    }
+    setInfo("Exported " + analog.length + " analog and " + digital.length + " digital channels with " + n +
+        " samples (" + (uniform ? "uniform rate " + (dt > 0 ? (1e6 / dt).toPrecision(6) + " Hz" : "") : "variable rate, timestamps used") +
+        ", time multiplier " + timemult + ").");
+}
+
+document.getElementById("export").onclick = function()
+{
+    var selected = rows.filter(function(r) { return r.selected; });
+    if (!list || selected.length === 0)
+    {
+        setInfo("Select at least one signal.");
+        return;
+    }
+    var button = this;
+    button.disabled = true;
+    cancelled = false;
+    lastYield = performance.now();
+    progress(0, "starting");
+    document.getElementById("progressBox").style.display = "";
+    var started = performance.now();
+    fetchData(selected).then(function(data)
+    {
+        if (cancelled)
+            throw new Error("Cancelled.");
+        var format = document.getElementById("format").value;
+        var dataType = document.getElementById("dataType").value;
+        if (format === "csv")
+            return exportCsv(selected, data);
+        return exportComtrade(selected, data, format === "cff2013" ? 2013 : 1999, dataType);
+    }).then(function()
+    {
+        document.getElementById("info").textContent += " Took " + ((performance.now() - started) / 1000).toFixed(1) + " s.";
+    }).catch(function(error)
+    {
+        setInfo("Export failed: " + error.message);
+    }).then(function()
+    {
+        button.disabled = false;
+        document.getElementById("progressBox").style.display = "none";
+    });
+};
+document.getElementById("cancel").onclick = function() { cancelled = true; };
+
+window.onload = function()
+{
+    PP.settingsBar(document.getElementById("settings"), [], render);
+    PP.listSignals().then(function(result)
+    {
+        list = result;
+        PP.context.file = list.file;
+        PP.context.xColumn = list.xColumn;
+        PP.context.xIsTimestamp = list.xIsTimestamp;
+        var query = new URLSearchParams(location.search), preset = {};
+        query.forEach(function(value) { preset[value] = true; });
+        rows = Object.keys(list.signals).filter(function(name) { return name !== list.xColumn; }).map(function(name)
+        {
+            var s = list.signals[name];
+            return {
+                name: name,
+                unit: s.unit || PP.unit(name) || "",
+                plotted: !!s.plotted,
+                selected: query.toString() ? !!preset[name] : !!s.plotted,
+                kind: "auto",
+                visible: true
+            };
+        });
+        render();
+    }).catch(function(error)
+    {
+        setInfo("Cannot list signals: " + error.message);
+    });
+};
+</script>
