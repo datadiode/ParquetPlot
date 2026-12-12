@@ -137,7 +137,7 @@ private:
     void handleSignalSocketMessage(class QWebSocket *socket, const QString &message);
     void openDroppedBrowserFile(const QString &filename);
     void assignBrowserVariable(const QString &path, const QString &variable, int signal_index);
-    void serveBrowserFile(QIODevice *socket, const QString &path);
+    void serveBrowserFile(QIODevice *socket, const QString &path, const QByteArray &request);
     void serveBrowserFile(const QString &path);
     QString cookie();
     QCustomPlot *plot;

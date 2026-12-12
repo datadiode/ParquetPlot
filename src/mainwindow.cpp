@@ -1590,7 +1590,7 @@ void expandServerSideIncludes(QIODevice *socket, const QByteArray &content, cons
 {
     static const srell::regex pattern(R"re(<!--#include\s+(?:file|virtual)\s*=\s*"([^"]*)"\s*-->)re");
     qsizetype last = 0;
-    srell::match_results<const char*> matches;
+    srell::match_results<const char *> matches;
     for (srell::regex::contiguous_container_view view(content.constData(), content.size());
         pattern.search(view, matches);
         view = srell::regex::contiguous_container_view(matches[0].second, view.data() + view.size() - matches[0].second))
@@ -1627,7 +1627,7 @@ void MainWindow::openDroppedBrowserFile(const QString &path)
     {
         static const srell::regex pattern(R"re(\bvar\s+(\w+)\s*=\s*\[\s*"([xy])"\s*\]\s*;)re");
         QByteArray x_variable;
-        srell::match_results<const char*> matches;
+        srell::match_results<const char *> matches;
         for (srell::regex::contiguous_container_view view(content.constData() + begin, end - begin);
             pattern.search(view, matches);
             view = srell::regex::contiguous_container_view(matches[0].second, view.data() + view.size() - matches[0].second))
@@ -1721,10 +1721,11 @@ void MainWindow::writeBrowserContextScript(QIODevice *socket, const QString &pat
     socket->write(";\n</script>\n");
 }
 
-void MainWindow::serveBrowserFile(QIODevice *socket, const QString &path)
+void MainWindow::serveBrowserFile(QIODevice *socket, const QString &path, const QByteArray &request)
 {
     socket->write("HTTP/1.0 200 OK\r\n"
                   "Content-Type: text/html; charset=utf-8\r\n");
+    QSet<int> ports;
     QWidget *ancestor = this;
     do
     {
@@ -1734,7 +1735,27 @@ void MainWindow::serveBrowserFile(QIODevice *socket, const QString &path)
     {
         for (auto sibling : ancestor->findChildren<MainWindow *>())
         {
-            QTextStream(socket) << "Set-Cookie: " << sibling->cookie() << "\r\n";
+            const QString cookie = sibling->cookie();
+            ports.insert(cookie.section('=', 0, 0).toInt());
+            QTextStream(socket) << "Set-Cookie: " << cookie << "\r\n";
+        }
+    }
+    // Expire any leftover cookies for windows which have disappeared.
+    // See https://stackoverflow.com/a/15804874 on how to expire cookies in JavaScript.
+    srell::match_results<const char*> matches;
+    static const srell::regex pattern(R"re(^Cookie:.*$)re", srell::regex::icase | srell::regex::multiline);
+    if (srell::regex::contiguous_container_view view(request.constData(), request.size()); pattern.search(view, matches))
+    {
+        view = srell::regex::contiguous_container_view(matches[0].first, matches[0].second - matches[0].first);
+        static const srell::regex pattern(R"re(\b(\d+)=)re");
+        while (pattern.search(view, matches))
+        {
+            const int match = atoi(matches[1].first);
+            if (!ports.contains(match))
+            {
+                QTextStream(socket) << "Set-Cookie: " << match << "=;expires=Thu, 01 Jan 1970 00:00:00 GMT\r\n";
+            }
+            view = srell::regex::contiguous_container_view(matches[0].second, view.data() + view.size() - matches[0].second);
         }
     }
     socket->write("\r\n<!DOCTYPE html>\r\n");
@@ -1778,7 +1799,7 @@ void MainWindow::startSignalSocketServer()
                 if (!request.contains("\r\n\r\n"))
                     return;
                 srell::regex::contiguous_container_view view(request.constData(), request.size());
-                srell::match_results<const char*> matches;
+                srell::match_results<const char *> matches;
                 static const srell::regex upgrade(R"re(\r\nUpgrade:\s*websocket\s*\r\n)re", srell::regex::icase);
                 if (upgrade.search(view, matches))
                 {
@@ -1809,7 +1830,7 @@ void MainWindow::startSignalSocketServer()
                 }
                 else if (browser_files.contains(path))
                 {
-                    serveBrowserFile(socket, path);
+                    serveBrowserFile(socket, path, request);
                 }
                 else
                 {

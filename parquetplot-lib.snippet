@@ -11,18 +11,6 @@ var PP = (function()
 {
     var ctx = typeof parquetplot === "object" && parquetplot ? parquetplot : {};
     ctx.signals = ctx.signals || {};
-    ctx.cookie = document.cookie;
-
-    // Source - https://stackoverflow.com/a/15804874
-    // Posted by Halim Qarroum, modified by community. See post 'Timeline' for change history
-    // Retrieved 2026-12-12, License - CC BY-SA 4.0
-    var cookies = document.cookie.split(";");
-    for (var i = 0; i < cookies.length; ++i) {
-        var myCookie = cookies[i];
-        var pos = myCookie.indexOf("=");
-        var name = pos > -1 ? myCookie.substr(0, pos) : myCookie;
-        document.cookie = name + "=;expires=Thu, 01 Jan 1970 00:00:00 GMT";
-    }
 
     function storageKey(key) { return "parquetplot:" + key; }
     function load(key, fallback)
@@ -409,7 +397,7 @@ var PP = (function()
     function files()
     {
         var result = [];
-        ctx.cookie.split(";").forEach(function(pair)
+        document.cookie.split(";").forEach(function(pair)
         {
             var cut = pair.indexOf("=");
             if (cut < 0)
