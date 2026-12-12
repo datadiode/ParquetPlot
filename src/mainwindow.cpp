@@ -188,14 +188,6 @@ protected:
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
 {
-    setWindowIcon(QIcon(":/resources/io.github.selimct.ParquetPlot.svg"));
-    setWindowTitle("Data Plotting Tool");
-    setGeometry(100, 100, 1400, 900);
-
-    QSettings settings;
-    restoreGeometry(settings.value("MainWindow/geometry").toByteArray());
-    restoreState(settings.value("MainWindow/windowState").toByteArray());
-
     for (int i = 0; i < 4; ++i)
     {
         selection_rect[i] = nullptr;
@@ -203,6 +195,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     setupUI();
     setupToolbar();
+    startSignalSocketServer();
 }
 
 MainWindow::~MainWindow()
@@ -215,6 +208,7 @@ void MainWindow::setupUI()
     setCentralWidget(central);
 
     QVBoxLayout *main_layout = new QVBoxLayout(central);
+    main_layout->setContentsMargins(0, 0, 0, 0);
 
     plot = new QCustomPlot();
     plot->setInteraction(QCP::iRangeDrag, true);
@@ -447,11 +441,6 @@ void MainWindow::setupToolbar()
                 annotation_toggle->setArrowType(visible ? Qt::DownArrow : Qt::RightArrow);
             });
     toolbar->addWidget(annotation_toggle);
-
-    toolbar->addSeparator();
-    filename_label = new QLabel("Version: " VERSION_STRING);
-    filename_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    toolbar->addWidget(filename_label);
 
     setXZoomMode(); // for convenience, start in x zoom mode
 }
@@ -1347,7 +1336,7 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
 
         current_file_path = filename;
         populateSignalTree(column_names);
-        filename_label->setText(QString("File: %1").arg(QFileInfo(filename).fileName()));
+        setWindowTitle(QFileInfo(current_file_path).fileName());
         select_columns_btn->setEnabled(true);
         showPlot();
     }
@@ -1527,7 +1516,7 @@ void MainWindow::openDroppedParquetFile(const QString &filename)
 
         current_file_path = filename;
         populateSignalTree(column_names);
-        filename_label->setText(QString("File: %1").arg(QFileInfo(filename).fileName()));
+        setWindowTitle(QFileInfo(current_file_path).fileName());
         select_columns_btn->setEnabled(true);
         showPlot();
     }
@@ -1577,10 +1566,9 @@ namespace
 // Returns the extent of the first <script> section of a .browser file.
 QPair<qsizetype, qsizetype> firstScriptSection(const QByteArray &content)
 {
-    const qsizetype open = content.indexOf("<script", 0);
-    if (open < 0)
+    if (!content.startsWith("<script"))
         return {-1, -1};
-    const qsizetype begin = content.indexOf('>', open);
+    const qsizetype begin = content.indexOf('>', 7);
     const qsizetype end = content.indexOf("</script>", begin);
     if (begin < 0 || end < 0)
         return {-1, -1};
@@ -1633,28 +1621,26 @@ void MainWindow::openDroppedBrowserFile(const QString &path)
         return;
     }
     const QByteArray content = file.readAll();
-    const auto [begin, end] = firstScriptSection(content);
-    if (begin < 0)
-    {
-        QMessageBox::critical(this, "Load Browser file", "No <script> section found in\n" + path);
-        return;
-    }
-    static const srell::regex pattern(R"re(\bvar\s+(\w+)\s*=\s*\[\s*"([xy])"\s*\]\s*;)re");
-    QByteArray x_variable;
     QList<QByteArray> y_variables;
-    srell::match_results<const char*> matches;
-    for (srell::regex::contiguous_container_view view(content.constData() + begin, end - begin);
-        pattern.search(view, matches);
-        view = srell::regex::contiguous_container_view(matches[0].second, view.data() + view.size() - matches[0].second))
+    const auto [begin, end] = firstScriptSection(content);
+    if (begin < end)
     {
-        const std::string name = matches[1].str();
-        if (matches[2] == "x")
-            x_variable = QByteArray::fromStdString(name);
-        else
-            y_variables.append(QByteArray::fromStdString(name));
+        static const srell::regex pattern(R"re(\bvar\s+(\w+)\s*=\s*\[\s*"([xy])"\s*\]\s*;)re");
+        QByteArray x_variable;
+        srell::match_results<const char*> matches;
+        for (srell::regex::contiguous_container_view view(content.constData() + begin, end - begin);
+            pattern.search(view, matches);
+            view = srell::regex::contiguous_container_view(matches[0].second, view.data() + view.size() - matches[0].second))
+        {
+            const std::string name = matches[1].str();
+            if (matches[2] == "x")
+                x_variable = QByteArray::fromStdString(name);
+            else
+                y_variables.append(QByteArray::fromStdString(name));
+        }
+        browser_x_variables.insert(path, x_variable);
     }
     browser_files.insert(path, content);
-    browser_x_variables.insert(path, x_variable);
     browser_assignments.remove(path);
 
     for (int i = signal_tree->topLevelItemCount() - 1; i >= 0; --i)
@@ -1735,39 +1721,106 @@ QByteArray MainWindow::browserContextScript(const QString &path) const
 
 void MainWindow::serveBrowserFile(QIODevice *socket, const QString &path)
 {
-    QByteArray content = browser_files.value(path);
-    const qsizetype script = content.indexOf("<script", 0);
-    content.insert(script < 0 ? content.size() : script, browserContextScript(path));
-    expandServerSideIncludes(socket, content, path, 0);
+    socket->write("HTTP / 1.0 200 OK\r\n"
+                  "Content-Type: text/html; charset=utf-8\r\n");
+    QWidget *ancestor = this;
+    do
+    {
+        ancestor = ancestor->parentWidget();
+    } while (ancestor && !qobject_cast<QMdiArea *>(ancestor));
+    if (ancestor)
+    {
+        for (auto sibling : ancestor->findChildren<MainWindow *>())
+        {
+            QTextStream(socket) << "Set-Cookie: " << sibling->cookie() << "\r\n";
+        }
+    }
+    socket->write("\r\n<!DOCTYPE html>\r\n");
+    socket->write(browserContextScript(path));
+    expandServerSideIncludes(socket, browser_files.value(path), path, 0);
 }
 
-bool MainWindow::startSignalSocketServer()
+void MainWindow::startSignalSocketServer()
 {
-    if (signal_socket_server)
-        return true;
-    if (!signal_socket_server)
+    signal_socket_server = new QWebSocketServer("ParquetPlot", QWebSocketServer::NonSecureMode, this);
+    connect(signal_socket_server, &QWebSocketServer::newConnection, this, [this]
     {
-        signal_socket_server = new QWebSocketServer("ParquetPlot", QWebSocketServer::NonSecureMode, this);
-        connect(signal_socket_server, &QWebSocketServer::newConnection, this, [this]
+        while (QWebSocket *socket = signal_socket_server->nextPendingConnection())
         {
-            while (QWebSocket *socket = signal_socket_server->nextPendingConnection())
+            // Only pages served by ParquetPlot itself may read signal data.
+            const QUrl origin(socket->origin());
+            if (!origin.isEmpty() && origin.host() != "localhost" && origin.host() != "127.0.0.1")
             {
-                // Only pages served by ParquetPlot itself may read signal data.
-                const QUrl origin(socket->origin());
-                if (!origin.isEmpty() && origin.host() != "localhost" && origin.host() != "127.0.0.1")
-                {
-                    socket->close(QWebSocketProtocol::CloseCodePolicyViolated);
-                    socket->deleteLater();
-                    continue;
-                }
-                connect(socket, &QWebSocket::disconnected, socket, &QObject::deleteLater);
-                connect(socket, &QWebSocket::textMessageReceived, this,
-                        [this, socket](const QString &message) { handleSignalSocketMessage(socket, message); });
+                socket->close(QWebSocketProtocol::CloseCodePolicyViolated);
+                socket->deleteLater();
+                continue;
             }
-        });
-    }
+            connect(socket, &QWebSocket::disconnected, socket, &QObject::deleteLater);
+            connect(socket, &QWebSocket::textMessageReceived, this,
+                    [this, socket](const QString &message) { handleSignalSocketMessage(socket, message); });
+        }
+    });
     // Upgrade requests arriving at the HTTP port are handed over via handleConnection().
-    return true;
+    browser_server = new QTcpServer(this);
+    connect(browser_server, &QTcpServer::newConnection, this, [this]
+    {
+        while (QTcpSocket *socket = browser_server->nextPendingConnection())
+        {
+            connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            // Answer once the request header is complete; the file carries its own response header.
+            connect(socket, &QTcpSocket::readyRead, socket, [this, socket]
+            {
+                // Peek so a WebSocket handshake stays buffered for QWebSocketServer.
+                const qint64 bytesAvailable = socket->bytesAvailable();
+                const QByteArray request = socket->peek(bytesAvailable);
+                if (!request.contains("\r\n\r\n"))
+                    return;
+                srell::regex::contiguous_container_view view(request.constData(), request.size());
+                srell::match_results<const char*> matches;
+                static const srell::regex upgrade(R"re(\r\nUpgrade:\s*websocket\s*\r\n)re", srell::regex::icase);
+                if (upgrade.search(view, matches))
+                {
+                    socket->disconnect(this);
+                    socket->disconnect(socket);
+                    signal_socket_server->handleConnection(socket);
+                    return;
+                }
+                socket->skip(bytesAvailable);
+                static const srell::regex pattern(R"re(^GET\s+/(\S*)\s+)re");
+                QUrl url;
+                if (pattern.search(view, matches))
+                {
+                    // Drop the query (variable assignments, evaluated by the page script).
+                    const QString target = QString::fromStdString(matches[1].str());
+                    url.setPath(target.section('?', 0, 0), QUrl::StrictMode);
+                }
+                const QString path = url.path();
+                if (path == "favicon.ico")
+                {
+                    QFile file(":/resources/io.github.selimct.ParquetPlot.svg");
+                    file.open(QIODevice::ReadOnly);
+                    QByteArray blob = file.readAll();
+                    blob.prepend("HTTP/1.1 200 OK\r\n"
+                                    "Content-Type: image/svg+xml\r\n"
+                                    "Content-Length: " + QByteArray::number(blob.size()) + "\r\n\r\n");
+                    socket->write(blob);
+                }
+                else if (browser_files.contains(path))
+                {
+                    serveBrowserFile(socket, path);
+                }
+                else
+                {
+                    QByteArray blob = "HTTP/1.1 404 Not Found\r\n"
+                                        "Content-Type: text/plain\r\n"
+                                        "Content-Length: 9\r\n\r\nNot Found";
+                    socket->write(blob);
+                }
+                socket->disconnectFromHost();
+            });
+        }
+    });
+    browser_server->listen(QHostAddress::LocalHost);
 }
 
 // Requests are JSON text messages carrying an "id" echoed in the reply:
@@ -1893,74 +1946,6 @@ void MainWindow::handleSignalSocketMessage(QWebSocket *socket, const QString &me
 
 void MainWindow::serveBrowserFile(const QString &path)
 {
-    startSignalSocketServer();
-    if (!browser_server)
-    {
-        browser_server = new QTcpServer(this);
-        connect(browser_server, &QTcpServer::newConnection, this, [this]
-        {
-            while (QTcpSocket *socket = browser_server->nextPendingConnection())
-            {
-                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
-                // Answer once the request header is complete; the file carries its own response header.
-                connect(socket, &QTcpSocket::readyRead, socket, [this, socket]
-                {
-                    // Peek so a WebSocket handshake stays buffered for QWebSocketServer.
-                    const qint64 bytesAvailable = socket->bytesAvailable();
-                    const QByteArray request = socket->peek(bytesAvailable);
-                    if (!request.contains("\r\n\r\n"))
-                        return;
-                    srell::regex::contiguous_container_view view(request.constData(), request.size());
-                    srell::match_results<const char*> matches;
-                    static const srell::regex upgrade(R"re(\r\nUpgrade:\s*websocket\s*\r\n)re", srell::regex::icase);
-                    if (upgrade.search(view, matches))
-                    {
-                        socket->disconnect(this);
-                        socket->disconnect(socket);
-                        signal_socket_server->handleConnection(socket);
-                        return;
-                    }
-                    socket->skip(bytesAvailable);
-                    static const srell::regex pattern(R"re(^GET\s+/(\S*)\s+)re");
-                    QUrl url;
-                    if (pattern.search(view, matches))
-                    {
-                        // Drop the query (variable assignments, evaluated by the page script).
-                        const QString target = QString::fromStdString(matches[1].str());
-                        url.setPath(target.section('?', 0, 0), QUrl::StrictMode);
-                    }
-                    const QString path = url.path();
-                    if (path == "favicon.ico")
-                    {
-                        QFile file(":/resources/io.github.selimct.ParquetPlot.svg");
-                        file.open(QIODevice::ReadOnly);
-                        QByteArray blob = file.readAll();
-                        blob.prepend("HTTP/1.1 200 OK\r\n"
-                                     "Content-Type: image/svg+xml\r\n"
-                                     "Content-Length: " + QByteArray::number(blob.size()) + "\r\n\r\n");
-                        socket->write(blob);
-                    }
-                    else if (browser_files.contains(path))
-                    {
-                        serveBrowserFile(socket, path);
-                    }
-                    else
-                    {
-                        QByteArray blob = "HTTP/1.1 404 Not Found\r\n"
-                                          "Content-Type: text/plain\r\n"
-                                          "Content-Length: 9\r\n\r\nNot Found";
-                        socket->write(blob);
-                    }
-                    socket->disconnectFromHost();
-                });
-            }
-        });
-    }
-    if (!browser_server->isListening() && !browser_server->listen(QHostAddress::LocalHost, 0))
-    {
-        QMessageBox::critical(this, "Show in Browser", "Could not listen on port 8080:\n" + browser_server->errorString());
-        return;
-    }
     QUrlQuery query;
     const QMap<QString, QString> assignments = browser_assignments.value(path);
     for (auto it = assignments.begin(); it != assignments.end(); ++it)
@@ -1970,6 +1955,11 @@ void MainWindow::serveBrowserFile(const QString &path)
     if (!query.isEmpty())
         target += '?' + query.toString(QUrl::FullyEncoded);
     QDesktopServices::openUrl(QUrl(target));
+}
+
+QString MainWindow::cookie()
+{
+    return QString("%1=%2").arg(browser_server->serverPort()).arg(QFileInfo(current_file_path).fileName());
 }
 
 std::vector<double> MainWindow::evaluateFormulaSignal(const QString &name, size_t row_count)
@@ -2731,14 +2721,6 @@ void MainWindow::refreshFalsePositiveMarkerPositions()
         if (point_idx != -1)
             updateMarkerPosition(marker_id, target_curve, point_idx);
     }
-}
-
-void MainWindow::closeEvent(QCloseEvent *event)
-{
-    QSettings settings;
-    settings.setValue("MainWindow/geometry", saveGeometry());
-    settings.setValue("MainWindow/windowState", saveState());
-    QMainWindow::closeEvent(event);
 }
 
 bool MainWindow::eventFilter(QObject *obj, QEvent *event)

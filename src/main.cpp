@@ -1,18 +1,191 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Copyright (C) 2026 Furkan Selim Cetin
+// Copyright (C) 2026 Furkan Selim Cetin et al.
+
+// Reuses example code from the Qt Toolkit under the BSD License Usage option
+/****************************************************************************
+** Copyright (C) 2016 The Qt Company Ltd.
+**
+** Redistribution and use in source and binary forms, with or without
+** modification, are permitted provided that the following conditions are
+** met:
+**   * Redistributions of source code must retain the above copyright
+**     notice, this list of conditions and the following disclaimer.
+**   * Redistributions in binary form must reproduce the above copyright
+**     notice, this list of conditions and the following disclaimer in
+**     the documentation and/or other materials provided with the
+**     distribution.
+**   * Neither the name of The Qt Company Ltd nor the names of its
+**     contributors may be used to endorse or promote products derived
+**     from this software without specific prior written permission.
+**
+**
+** THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+** "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+** LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+** A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+** OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+** SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+** LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+** DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+** THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+** (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+** OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+****************************************************************************/
 
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QFileInfo>
 #include <QTimer>
+#include <QMdiArea>
+#include <QMdiSubWindow>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QSettings>
+#include "main.h"
 #include "mainwindow.h"
+
+Main::Main()
+    : mdiArea(new QMdiArea(this))
+{
+    setCentralWidget(mdiArea);
+    connect(mdiArea, &QMdiArea::subWindowActivated, this, &Main::updateMenus);
+
+    createActions();
+    updateMenus();
+
+    setWindowIcon(QIcon(":/resources/io.github.selimct.ParquetPlot.svg"));
+    setWindowTitle("ParquetPlot");
+    setGeometry(100, 100, 1400, 900);
+
+    QSettings settings;
+    restoreGeometry(settings.value("MainWindow/geometry").toByteArray());
+    restoreState(settings.value("MainWindow/windowState").toByteArray());
+}
+
+void Main::closeEvent(QCloseEvent* event)
+{
+    QSettings settings;
+    settings.setValue("MainWindow/geometry", saveGeometry());
+    settings.setValue("MainWindow/windowState", saveState());
+    QMainWindow::closeEvent(event);
+}
+
+MainWindow *Main::createWindow()
+{
+    MainWindow *child = new MainWindow;
+    mdiArea->addSubWindow(child);
+    child->show();
+    return child;
+}
+
+void Main::updateWindowMenu()
+{
+    windowMenu->clear();
+    windowMenu->addAction(newAct);
+    windowMenu->addAction(closeAct);
+    windowMenu->addAction(closeAllAct);
+    windowMenu->addSeparator();
+    windowMenu->addAction(tileAct);
+    windowMenu->addAction(cascadeAct);
+    windowMenu->addSeparator();
+    windowMenu->addAction(nextAct);
+    windowMenu->addAction(previousAct);
+    windowMenu->addAction(windowMenuSeparatorAct);
+
+    QList<QMdiSubWindow *> windows = mdiArea->subWindowList();
+    windowMenuSeparatorAct->setVisible(!windows.isEmpty());
+
+    for (int i = 0; i < windows.size(); ++i) {
+        QMdiSubWindow *child = windows.at(i);
+        QString text;
+        if (i < 9) {
+            text = tr("&%1 %2").arg(i + 1).arg(child->windowTitle());
+        } else {
+            text = tr("%1 %2").arg(i + 1).arg(child->windowTitle());
+        }
+        QAction *action = windowMenu->addAction(text, child, [this, child]() {
+            mdiArea->setActiveSubWindow(child);
+        });
+        action->setCheckable(true);
+        action->setChecked(child == mdiArea->activeSubWindow());
+    }
+}
+
+void Main::updateMenus()
+{
+    bool hasMdiChild = mdiArea->activeSubWindow() != nullptr;
+    closeAct->setEnabled(hasMdiChild);
+    closeAllAct->setEnabled(hasMdiChild);
+    tileAct->setEnabled(hasMdiChild);
+    cascadeAct->setEnabled(hasMdiChild);
+    nextAct->setEnabled(hasMdiChild);
+    previousAct->setEnabled(hasMdiChild);
+    windowMenuSeparatorAct->setVisible(hasMdiChild);
+}
+
+void Main::createActions()
+{
+    windowMenu = menuBar()->addMenu(tr("&Window"));
+    connect(windowMenu, &QMenu::aboutToShow, this, &Main::updateWindowMenu);
+
+    newAct = new QAction(tr("&New"), this);
+    newAct->setStatusTip(tr("Create a new window"));
+    connect(newAct, &QAction::triggered, this, &Main::createWindow);
+
+    closeAct = new QAction(tr("Cl&ose"), this);
+    closeAct->setStatusTip(tr("Close the active window"));
+    connect(closeAct, &QAction::triggered, mdiArea, &QMdiArea::closeActiveSubWindow);
+
+    closeAllAct = new QAction(tr("Close &All"), this);
+    closeAllAct->setStatusTip(tr("Close all the windows"));
+    connect(closeAllAct, &QAction::triggered, mdiArea, &QMdiArea::closeAllSubWindows);
+
+    tileAct = new QAction(tr("&Tile"), this);
+    tileAct->setStatusTip(tr("Tile the windows"));
+    connect(tileAct, &QAction::triggered, mdiArea, &QMdiArea::tileSubWindows);
+
+    cascadeAct = new QAction(tr("&Cascade"), this);
+    cascadeAct->setStatusTip(tr("Cascade the windows"));
+    connect(cascadeAct, &QAction::triggered, mdiArea, &QMdiArea::cascadeSubWindows);
+
+    nextAct = new QAction(tr("Ne&xt"), this);
+    nextAct->setShortcuts(QKeySequence::NextChild);
+    nextAct->setStatusTip(tr("Move the focus to the next window"));
+    connect(nextAct, &QAction::triggered, mdiArea, &QMdiArea::activateNextSubWindow);
+
+    previousAct = new QAction(tr("Pre&vious"), this);
+    previousAct->setShortcuts(QKeySequence::PreviousChild);
+    previousAct->setStatusTip(tr("Move the focus to the previous window"));
+    connect(previousAct, &QAction::triggered, mdiArea, &QMdiArea::activatePreviousSubWindow);
+
+    windowMenuSeparatorAct = new QAction(this);
+    windowMenuSeparatorAct->setSeparator(true);
+
+    updateWindowMenu();
+
+    menuBar()->addSeparator();
+
+    helpMenu = menuBar()->addMenu(tr("&Help"));
+
+    aboutAct = helpMenu->addAction(tr("&About"), this, &Main::about);
+    aboutAct->setStatusTip(tr("Show the application's About box"));
+
+    aboutQtAct = helpMenu->addAction(tr("About &Qt"), qApp, &QApplication::aboutQt);
+    aboutQtAct->setStatusTip(tr("Show the Qt library's About box"));
+}
+
+void Main::about()
+{
+    QMessageBox::about(this, tr("About ParquetPlot"),
+        "Version: " VERSION_STRING "\n"
+        "Copyright(C) 2026 Furkan Selim Cetin et al.");
+}
 
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
     QApplication::setOrganizationName("ParquetPlot");
     QApplication::setApplicationName("ParquetPlot");
-    QApplication::setApplicationDisplayName("ParquetPlot");
 
     QCommandLineParser parser;
     parser.setApplicationDescription("Plot, annotate, and browse Parquet data");
@@ -22,20 +195,22 @@ int main(int argc, char *argv[])
     parser.addPositionalArgument("files", "Parquet files to open", "[files...]");
     parser.process(app);
 
-    MainWindow window;
+    Main window;
     window.show();
+    MainWindow *child = window.createWindow();
+    child->setWindowState(Qt::WindowActive | Qt::WindowMaximized);
 
     const QStringList filenames = parser.positionalArguments();
     if (parser.isSet(table_option) || filenames.size() > 1)
     {
-        QTimer::singleShot(0, &window, [&window, filenames]()
-                           { window.openTableFiles(filenames); });
+        QTimer::singleShot(0, &window, [&window, filenames, child]()
+                           { child->openTableFiles(filenames); });
     }
     else if (!filenames.isEmpty())
     {
         const QString filename = QFileInfo(filenames.first()).absoluteFilePath();
-        QTimer::singleShot(0, &window, [&window, filename]()
-                           { window.openParquetFile(filename); });
+        QTimer::singleShot(0, &window, [&window, filename, child]()
+                           { child->openParquetFile(filename); });
     }
 
     return app.exec();

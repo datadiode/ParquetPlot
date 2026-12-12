@@ -98,7 +98,6 @@ public:
     void openTableFiles(const QStringList &filenames);
 
 protected:
-    void closeEvent(QCloseEvent *event) override;
     bool eventFilter(QObject *obj, QEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
 
@@ -134,12 +133,13 @@ private:
     QByteArray browserContextScript(const QString &path) const;
     class QTcpServer *browser_server = nullptr;
     class QWebSocketServer *signal_socket_server = nullptr;
-    bool startSignalSocketServer();
+    void startSignalSocketServer();
     void handleSignalSocketMessage(class QWebSocket *socket, const QString &message);
     void openDroppedBrowserFile(const QString &filename);
     void assignBrowserVariable(const QString &path, const QString &variable, int signal_index);
     void serveBrowserFile(QIODevice *socket, const QString &path);
     void serveBrowserFile(const QString &path);
+    QString cookie();
     QCustomPlot *plot;
     SignalTreeWidget *signal_tree = nullptr;
     QTableWidget *signal_table = nullptr;
@@ -217,7 +217,6 @@ private:
     QPushButton *undo_btn;
     QPushButton *select_columns_btn;
     class QDoubleSpinBox *target_height_spin;
-    QLabel *filename_label;
     double target_height = 1000.0;
 
     void setupUI();

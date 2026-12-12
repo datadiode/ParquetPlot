@@ -107,6 +107,7 @@ endif()
 
 add_executable(${PROJECT_NAME} WIN32
     src/main.cpp
+    src/main.h
     src/mainwindow.cpp
     src/mainwindow.h
     resources/resources.rc)
