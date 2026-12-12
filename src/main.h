@@ -17,10 +17,11 @@ protected:
 private:
     void updateMenus();
     void updateWindowMenu();
+    void updateToolsMenu();
+    void openTool();
     void createActions();
     void about();
 
-    QMenu *helpMenu;
     QMdiArea *const mdiArea;
     QMenu *windowMenu;
     QAction *newAct;
@@ -31,6 +32,8 @@ private:
     QAction *nextAct;
     QAction *previousAct;
     QAction *windowMenuSeparatorAct;
+    QMenu *toolsMenu;
+    QMenu *helpMenu;
     QAction *aboutAct;
     QAction *aboutQtAct;
 };

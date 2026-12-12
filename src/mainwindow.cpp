@@ -854,13 +854,11 @@ void MainWindow::openParquetFile(const QString &filename)
     if (filename.isEmpty())
         return;
 
-    const QString absolute_filename = QFileInfo(filename).absoluteFilePath();
-    QSettings settings;
-    settings.setValue("files/lastParquetDirectory", QFileInfo(absolute_filename).absolutePath());
-
     if (filename.endsWith(".parquet", Qt::CaseInsensitive) ||
         filename.endsWith(".parquet.gz", Qt::CaseInsensitive))
     {
+        QSettings settings;
+        settings.setValue("files/lastParquetDirectory", QFileInfo(filename).absolutePath());
         openDroppedParquetFile(filename);
     }
     else if (filename.endsWith(".formula", Qt::CaseInsensitive))
@@ -1736,6 +1734,8 @@ void MainWindow::serveBrowserFile(QIODevice *socket, const QString &path, const 
         for (auto sibling : ancestor->findChildren<MainWindow *>())
         {
             const QString cookie = sibling->cookie();
+            if (cookie.endsWith("=")) // no file loaded yet
+                continue;
             ports.insert(cookie.section('=', 0, 0).toInt());
             QTextStream(socket) << "Set-Cookie: " << cookie << "\r\n";
         }
@@ -2233,7 +2233,7 @@ void MainWindow::setupPanels()
         panel_legends[i]->setBrush(QBrush(QColor(255, 255, 255, 200)));
         plot->plotLayout()->setRowStretchFactor(i, settings.height);
     }
-    plot->setMinimumHeight(std::max(300, 180 * static_cast<int>(panel_settings.size())));
+    plot->setMinimumHeight(std::max(210, 180 * static_cast<int>(panel_settings.size())));
 }
 
 void MainWindow::fitPanelRanges()

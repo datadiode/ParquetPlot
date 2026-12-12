@@ -39,6 +39,7 @@
 #include <QMdiArea>
 #include <QMdiSubWindow>
 #include <QMenuBar>
+#include <QDir>
 #include <QMessageBox>
 #include <QSettings>
 #include "main.h"
@@ -82,6 +83,7 @@ void Main::updateWindowMenu()
 {
     windowMenu->clear();
     windowMenu->addAction(newAct);
+    windowMenu->addSeparator();
     windowMenu->addAction(closeAct);
     windowMenu->addAction(closeAllAct);
     windowMenu->addSeparator();
@@ -108,6 +110,29 @@ void Main::updateWindowMenu()
         });
         action->setCheckable(true);
         action->setChecked(child == mdiArea->activeSubWindow());
+    }
+}
+
+void Main::updateToolsMenu()
+{
+    toolsMenu->clear();
+    QDir toolsDir(QCoreApplication::applicationDirPath());
+    for (const QString &fileName : toolsDir.entryList(QDir::Files))
+    {
+        if (fileName.endsWith(".formula") || fileName.endsWith(".browser"))
+        {
+            toolsMenu->addAction(fileName, this, &Main::openTool);
+        }
+	}
+}
+
+void Main::openTool()
+{
+    if (MainWindow* child = qobject_cast<MainWindow*>(mdiArea->activeSubWindow()->widget()))
+    {
+        auto sender = qobject_cast<QAction*>(QObject::sender());
+        QString path = QCoreApplication::applicationDirPath();
+        child->openParquetFile(path + "/" + sender->text());
     }
 }
 
@@ -161,9 +186,10 @@ void Main::createActions()
     windowMenuSeparatorAct = new QAction(this);
     windowMenuSeparatorAct->setSeparator(true);
 
-    updateWindowMenu();
-
     menuBar()->addSeparator();
+
+    toolsMenu = menuBar()->addMenu(tr("&Tools"));
+    connect(toolsMenu, &QMenu::aboutToShow, this, &Main::updateToolsMenu);
 
     helpMenu = menuBar()->addMenu(tr("&Help"));
 
@@ -176,9 +202,15 @@ void Main::createActions()
 
 void Main::about()
 {
-    QMessageBox::about(this, tr("About ParquetPlot"),
-        "Version: " VERSION_STRING "\n"
-        "Copyright(C) 2026 Furkan Selim Cetin et al.");
+    QMessageBox msgbox(this);
+    msgbox.setIconPixmap(windowIcon().pixmap(64, 64));
+    msgbox.setWindowTitle(tr("About ParquetPlot"));
+    msgbox.setTextFormat(Qt::RichText);
+    msgbox.setTextInteractionFlags(Qt::TextBrowserInteraction);
+    msgbox.setText("Version: " VERSION_STRING "<br>"
+        "Copyright(C) 2026 Furkan Selim Cetin et al.<br>"
+        "<a href='https://github.com/datadiode/ParquetPlot'>https://github.com/datadiode/ParquetPlot</a>");
+    msgbox.exec();
 }
 
 int main(int argc, char *argv[])
@@ -197,7 +229,12 @@ int main(int argc, char *argv[])
 
     Main window;
     window.show();
-    MainWindow *child = window.createWindow();
+
+    // Start with 4 windows.
+    MainWindow *child = nullptr;
+    for (int i = 0; i < 4; ++i)
+        child = window.createWindow();
+
     child->setWindowState(Qt::WindowActive | Qt::WindowMaximized);
 
     const QStringList filenames = parser.positionalArguments();
