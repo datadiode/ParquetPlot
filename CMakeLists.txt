@@ -107,6 +107,7 @@ endif()
 
 add_executable(${PROJECT_NAME} WIN32
     src/main.cpp
+    src/main.h
     src/mainwindow.cpp
     src/mainwindow.h
     resources/resources.rc)
@@ -135,6 +136,7 @@ if(WIN32)
                 "${CMAKE_SOURCE_DIR}/FFT.browser"
                 "${CMAKE_SOURCE_DIR}/RMS.browser"
                 "${CMAKE_SOURCE_DIR}/dictionary.browser"
+                "${CMAKE_SOURCE_DIR}/compare-dictionaries.browser"
                 "${CMAKE_SOURCE_DIR}/COMTRADE.browser"
                 "${CMAKE_SOURCE_DIR}/parquetplot-lib.snippet"
                 "${CMAKE_BINARY_DIR}/$<CONFIG>/bin")

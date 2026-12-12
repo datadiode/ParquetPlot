@@ -1,0 +1,181 @@
+<title>Compare Signal Dictionaries</title>
+<style>
+body { font-family: sans-serif; margin: 12px; }
+#info { margin: 8px 0; color: #444; }
+.options label { margin-right: 16px; }
+table { border-collapse: collapse; }
+th, td { border: 1px solid #ccc; padding: 3px 8px; text-align: left; }
+th { background: #f0f0f0; cursor: pointer; position: sticky; top: 0; }
+tr.onlyA td { background: #fde8e8; }
+tr.onlyB td { background: #e8f0fd; }
+tr.unitDiff td.unit { background: #fff3c4; }
+</style>
+
+<div id="settings"></div>
+<div class="options">
+<label>File A <select id="fileA"></select></label>
+<label>File B <select id="fileB"></select></label>
+<button id="swap">Swap</button>
+<button id="refresh">Refresh file list</button>
+</div>
+<div class="options">
+<label>Show
+<select id="show">
+<option value="all">all signals</option>
+<option value="diff" selected>differences only</option>
+<option value="onlyA">only in A</option>
+<option value="onlyB">only in B</option>
+<option value="unitDiff">different units</option>
+<option value="common">common signals</option>
+</select></label>
+<label>Filter <input id="filter" placeholder="regular expression" style="width:20em"></label>
+</div>
+<div id="info">Looking for open files...</div>
+<table id="table">
+<thead><tr><th data-key="name">Signal</th><th data-key="status">Status</th><th data-key="unitA">Unit in A</th><th data-key="unitB">Unit in B</th></tr></thead>
+<tbody></tbody>
+</table>
+
+<!--#include file="parquetplot-lib.snippet" -->
+
+<script>
+// Compares the signal dictionaries of two files open in ParquetPlot windows.
+// The files are discovered through the Set-Cookie advertisements (<port>=<filename>);
+// each list is fetched from the WebSocket of the window holding the file.
+
+var rows = [], sortKey = "name", sortAscending = true, request = 0;
+
+function escapeHtml(text)
+{
+    return String(text).replace(/[&<>"']/g, function(c)
+    {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c];
+    });
+}
+
+function setInfo(text) { document.getElementById("info").textContent = text; }
+
+function label(f) { return f.file + " (port " + f.port + (f.self ? ", this window" : "") + ")"; }
+
+function fillFileLists()
+{
+    var available = PP.files(), a = document.getElementById("fileA"), b = document.getElementById("fileB");
+    var previousA = a.value, previousB = b.value;
+    var options = available.map(function(f)
+    {
+        return "<option value='" + f.port + "'>" + escapeHtml(label(f)) + "</option>";
+    }).join("");
+    a.innerHTML = b.innerHTML = options;
+    var ports = available.map(function(f) { return String(f.port); });
+    var self = available.filter(function(f) { return f.self; })[0];
+    a.value = ports.indexOf(previousA) >= 0 ? previousA : self ? String(self.port) : ports[0] || "";
+    b.value = ports.indexOf(previousB) >= 0 ? previousB : ports.filter(function(p) { return p !== a.value; })[0] || a.value;
+    if (available.length < 2)
+        setInfo(available.length === 0 ? "No files are advertised by ParquetPlot." :
+            "Only one file is open. Open another .parquet file in a second ParquetPlot window to compare.");
+    return available.length;
+}
+
+function fileName(port)
+{
+    var f = PP.files().filter(function(f) { return String(f.port) === String(port); })[0];
+    return f ? f.file : "port " + port;
+}
+
+function compare()
+{
+    var portA = document.getElementById("fileA").value, portB = document.getElementById("fileB").value;
+    if (!portA || !portB)
+        return;
+    var id = ++request;
+    setInfo("Requesting signal lists...");
+    Promise.all([PP.client(portA).listSignals(), PP.client(portB).listSignals()]).then(function(lists)
+    {
+        if (id !== request)
+            return;
+        var a = lists[0].signals, b = lists[1].signals, names = {};
+        Object.keys(a).forEach(function(n) { names[n] = true; });
+        Object.keys(b).forEach(function(n) { names[n] = true; });
+        rows = Object.keys(names).map(function(n)
+        {
+            var inA = n in a, inB = n in b;
+            var unitA = inA ? a[n].unit || "" : "", unitB = inB ? b[n].unit || "" : "";
+            var status = !inB ? "only in A" : !inA ? "only in B" : unitA !== unitB ? "unit differs" : "same";
+            return { name: n, status: status, unitA: unitA, unitB: unitB, inA: inA, inB: inB };
+        });
+        render(lists[0].file, lists[1].file);
+    }).catch(function(error)
+    {
+        if (id === request)
+            setInfo("Cannot compare: " + error.message + " (the window may have been closed; try Refresh file list)");
+    });
+}
+
+var fileA = "", fileB = "";
+function render(a, b)
+{
+    if (a !== undefined) { fileA = a; fileB = b; }
+    var pattern;
+    try { pattern = new RegExp(document.getElementById("filter").value, "i"); }
+    catch (e) { setInfo("Invalid filter: " + e.message); return; }
+    var show = document.getElementById("show").value;
+    var visible = rows.filter(function(r)
+    {
+        if (!(pattern.test(r.name) || pattern.test(r.unitA) || pattern.test(r.unitB)))
+            return false;
+        switch (show)
+        {
+        case "diff": return r.status !== "same";
+        case "onlyA": return !r.inB;
+        case "onlyB": return !r.inA;
+        case "unitDiff": return r.status === "unit differs";
+        case "common": return r.inA && r.inB;
+        default: return true;
+        }
+    });
+    visible.sort(function(x, y)
+    {
+        var result = String(x[sortKey]).localeCompare(String(y[sortKey]));
+        return sortAscending ? result : -result;
+    });
+    document.querySelector("#table tbody").innerHTML = visible.map(function(r)
+    {
+        var cls = !r.inB ? "onlyA" : !r.inA ? "onlyB" : r.status === "unit differs" ? "unitDiff" : "";
+        return "<tr class='" + cls + "'><td>" + escapeHtml(r.name) + "</td><td>" + r.status + "</td><td class='unit'>" +
+            escapeHtml(r.unitA) + "</td><td class='unit'>" + escapeHtml(r.unitB) + "</td></tr>";
+    }).join("");
+    var count = function(f) { return rows.filter(f).length; };
+    setInfo("A: " + fileA + ", B: " + fileB + ". " +
+        count(function(r) { return r.inA && r.inB; }) + " common (" + count(function(r) { return r.status === "unit differs"; }) +
+        " with different units), " + count(function(r) { return !r.inB; }) + " only in A, " +
+        count(function(r) { return !r.inA; }) + " only in B. Showing " + visible.length + ".");
+}
+
+document.getElementById("fileA").onchange = compare;
+document.getElementById("fileB").onchange = compare;
+document.getElementById("swap").onclick = function()
+{
+    var a = document.getElementById("fileA"), b = document.getElementById("fileB"), t = a.value;
+    a.value = b.value; b.value = t;
+    compare();
+};
+document.getElementById("refresh").onclick = function() { location.reload(); };
+document.getElementById("show").onchange = function() { render(); };
+document.getElementById("filter").oninput = function() { render(); };
+document.querySelectorAll("#table th").forEach(function(th)
+{
+    th.onclick = function()
+    {
+        sortAscending = sortKey === th.dataset.key ? !sortAscending : true;
+        sortKey = th.dataset.key;
+        render();
+    };
+});
+
+window.onload = function()
+{
+    PP.settingsBar(document.getElementById("settings"), [], function() { render(); });
+    if (fillFileLists() > 0)
+        compare();
+};
+</script>

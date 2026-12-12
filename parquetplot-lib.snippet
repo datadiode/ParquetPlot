@@ -11,6 +11,18 @@ var PP = (function()
 {
     var ctx = typeof parquetplot === "object" && parquetplot ? parquetplot : {};
     ctx.signals = ctx.signals || {};
+    ctx.cookie = document.cookie;
+
+    // Source - https://stackoverflow.com/a/15804874
+    // Posted by Halim Qarroum, modified by community. See post 'Timeline' for change history
+    // Retrieved 2026-12-12, License - CC BY-SA 4.0
+    var cookies = document.cookie.split(";");
+    for (var i = 0; i < cookies.length; ++i) {
+        var myCookie = cookies[i];
+        var pos = myCookie.indexOf("=");
+        var name = pos > -1 ? myCookie.substr(0, pos) : myCookie;
+        document.cookie = name + "=;expires=Thu, 01 Jan 1970 00:00:00 GMT";
+    }
 
     function storageKey(key) { return "parquetplot:" + key; }
     function load(key, fallback)
@@ -298,6 +310,9 @@ var PP = (function()
         Int32Array: Int32Array, Uint32Array: Uint32Array, BigInt64Array: BigInt64Array, BigUint64Array: BigUint64Array,
         Float32Array: Float32Array, Float64Array: Float64Array
     };
+    // One client per ParquetPlot window; each window serves HTTP and WebSocket on its own port.
+    function createClient(host)
+    {
     var socket = null, nextId = 1, pending = {}, awaitingBinary = [];
 
     function connect()
@@ -306,8 +321,7 @@ var PP = (function()
             return socket;
         socket = new Promise(function(resolve, reject)
         {
-            // ParquetPlot serves HTTP and WebSocket on the same port.
-            var ws = new WebSocket("ws://" + location.host + "/");
+            var ws = new WebSocket("ws://" + host + "/");
             ws.binaryType = "arraybuffer";
             ws.onopen = function() { resolve(ws); };
             ws.onerror = function() { reject(new Error("Cannot connect to ParquetPlot.")); };
@@ -376,6 +390,40 @@ var PP = (function()
         return send({ cmd: "get", signal: name, arrayType: arrayType });
     }
 
+    return { host: host, listSignals: listSignals, getSignal: getSignal };
+    }
+
+    var clients = {};
+    // Returns the client for the ParquetPlot window listening on the given port (default: this page's).
+    function client(port)
+    {
+        var host = port ? location.hostname + ":" + port : location.host;
+        return clients[host] || (clients[host] = createClient(host));
+    }
+    function listSignals(names) { return client().listSignals(names); }
+    function getSignal(name, arrayType) { return client().getSignal(name, arrayType); }
+
+    // Files open in ParquetPlot, advertised via Set-Cookie headers of the form <port>=<filename>.
+    // Cookies ignore ports, so every window's advertisement is visible here. Entries of windows
+    // closed meanwhile may linger until the browser session ends; connecting to them fails.
+    function files()
+    {
+        var result = [];
+        ctx.cookie.split(";").forEach(function(pair)
+        {
+            var cut = pair.indexOf("=");
+            if (cut < 0)
+                return;
+            var port = pair.substring(0, cut).trim(), file = pair.substring(cut + 1).trim();
+            if (!/^\d+$/.test(port))
+                return;
+            try { file = decodeURIComponent(file); } catch (e) {}
+            result.push({ port: +port, file: file, self: String(port) === location.port });
+        });
+        result.sort(function(a, b) { return a.file.localeCompare(b.file) || a.port - b.port; });
+        return result;
+    }
+
     // Reads <variable>=<signal name> pairs from the URL query, fetches each signal and the x-axis
     // via the WebSocket, and assigns them to the given global variables (x to ctx.xVariable).
     // Also fills ctx.signals so signalName() and unit() work. Resolves with the assigned variable names.
@@ -419,6 +467,8 @@ var PP = (function()
         settingsBar: settingsBar,
         listSignals: listSignals,
         getSignal: getSignal,
+        client: client,
+        files: files,
         loadQueryVariables: loadQueryVariables,
         COLORS: COLORS
     };
