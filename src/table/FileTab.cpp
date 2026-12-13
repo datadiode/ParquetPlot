@@ -134,11 +134,12 @@ namespace
 
 } // namespace
 
-FileTab::FileTab(QString filePath, QWidget *parent)
-    : QWidget(parent), filePath_(std::move(filePath)), document_(std::make_unique<ParquetDocument>())
+FileTab::FileTab(QWidget *parent)
+    : QWidget(parent)
+    , document_(std::make_unique<ParquetDocument>())
 {
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(8, 8, 8, 8);
+    root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(8);
 
     auto *toolbar = new QToolBar(this);
@@ -177,14 +178,7 @@ FileTab::FileTab(QString filePath, QWidget *parent)
     pageSize_->setSpecialValueText(tr("All (-1)"));
     pageSize_->setToolTip(tr("Rows per page. Type -1 to show every matching row."));
     pageSize_->setValue(10000);
-    connect(pageSize_, &QSpinBox::valueChanged, this, [this]()
-            {
-        if (pageSize_->value() == 0) {
-            pageSize_->setValue(1);
-            return;
-        }
-        offset_ = 0;
-        reload(); });
+    connect(pageSize_, &QSpinBox::valueChanged, this, &FileTab::firstPage);
     toolbar->addWidget(pageSize_);
 
     toolbar->addSeparator();
@@ -194,28 +188,19 @@ FileTab::FileTab(QString filePath, QWidget *parent)
     searchBox_->setObjectName("tableSearch");
     searchBox_->setPlaceholderText(tr("value or target = 1"));
     searchBox_->setMinimumWidth(260);
-    connect(searchBox_, &QLineEdit::returnPressed, this, [this]()
-            {
-        offset_ = 0;
-        reload(); });
+    connect(searchBox_, &QLineEdit::returnPressed, this, &FileTab::firstPage);
     toolbar->addWidget(searchBox_);
 
     searchMode_ = new QComboBox(this);
     searchMode_->setObjectName("tableSearchMode");
     searchMode_->addItems({tr("contains"), tr("exact")});
-    connect(searchMode_, &QComboBox::currentTextChanged, this, [this]()
-            {
-        offset_ = 0;
-        reload(); });
+    connect(searchMode_, &QComboBox::currentTextChanged, this, &FileTab::firstPage);
     toolbar->addWidget(searchMode_);
 
     root->addWidget(toolbar);
 
     filterBuilder_ = new FilterBuilderWidget(this);
-    connect(filterBuilder_, &FilterBuilderWidget::filtersApplied, this, [this]()
-            {
-        offset_ = 0;
-        reload(); });
+    connect(filterBuilder_, &FilterBuilderWidget::filtersApplied, this, &FileTab::firstPage);
     root->addWidget(filterBuilder_);
 
     model_ = new ParquetTableModel(this);
@@ -229,6 +214,7 @@ FileTab::FileTab(QString filePath, QWidget *parent)
     table_->horizontalHeader()->setSectionsMovable(true);
     table_->horizontalHeader()->setStretchLastSection(false);
     table_->verticalHeader()->setDefaultSectionSize(24);
+    table_->setStyleSheet("QTableView { border: none; }");
     root->addWidget(table_, 1);
 
     statusLabel_ = new QLabel(this);
@@ -237,35 +223,24 @@ FileTab::FileTab(QString filePath, QWidget *parent)
     root->addWidget(statusLabel_);
 }
 
-bool FileTab::load(QString *errorMessage)
+bool FileTab::load(const QString &filePath)
 {
-    if (!document_->open(filePath_, errorMessage))
+    if (filePath_ == filePath)
+        return true;
+    filePath_ = filePath;
+    QString error;
+    if (!document_->open(filePath_, &error))
     {
+        statusLabel_->setText(error);
         return false;
     }
-
     columnTypes_.clear();
     for (const auto &column : document_->schema())
     {
         columnTypes_.insert(column.name, column.type);
     }
     filterBuilder_->setColumns(document_->columnNames());
-    if (!reload())
-    {
-        *errorMessage = statusLabel_->text();
-        return false;
-    }
     return true;
-}
-
-QString FileTab::displayName() const
-{
-    return QFileInfo(filePath_).fileName();
-}
-
-QString FileTab::filePath() const
-{
-    return filePath_;
 }
 
 bool FileTab::showFromRow(qsizetype row)
@@ -320,6 +295,12 @@ bool FileTab::reload()
     //table_->resizeColumnsToContents(); // too expensive
     updatePageControls(filteredRows);
     return true;
+}
+
+void FileTab::firstPage()
+{
+    offset_ = 0;
+    reload();
 }
 
 void FileTab::previousPage()
@@ -433,7 +414,7 @@ bool FileTab::conditionToFilter(const FilterCondition &condition, RowCondition *
     {
         out->op = op == QStringLiteral("contains text") ? RowCondition::Op::Contains
                   : op == QStringLiteral("starts with") ? RowCondition::Op::StartsWith
-                                                         : RowCondition::Op::EndsWith;
+                                                        : RowCondition::Op::EndsWith;
         out->text = condition.value.toStdString();
         return true;
     }

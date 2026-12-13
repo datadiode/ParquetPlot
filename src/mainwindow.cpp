@@ -4,7 +4,6 @@
 #include "mainwindow.h"
 #include "parquet_reader.h"
 #include "qcustomplot.h"
-#include "table/TableBrowser.h"
 #include "table/FileTab.h"
 #include <QAction>
 #include <QApplication>
@@ -276,7 +275,7 @@ void MainWindow::setupUI()
     plot_page = plot_splitter;
     view_stack = new QStackedWidget(central);
     view_stack->addWidget(plot_page);
-    table_browser = new TableBrowser(central);
+    table_browser = new FileTab(central);
     view_stack->addWidget(table_browser);
     signal_tree = new SignalTreeWidget(central);
     signal_tree->setObjectName("signalTree");
@@ -307,14 +306,6 @@ void MainWindow::setupUI()
     splitter->setStretchFactor(1, 1);
     splitter->setSizes({280, 1100});
     main_layout->addWidget(splitter);
-    connect(table_browser, &TableBrowser::plotRequested, this, [this](const QString &path)
-    {
-        if (path == current_file_path && current_data)
-            showPlot();
-        else
-            selectColumnsForFile(path, false);
-    });
-
     central->setLayout(main_layout);
 }
 
@@ -351,7 +342,7 @@ void MainWindow::setupToolbar()
     table_button->setObjectName("tableViewButton");
     table_button->setDefaultAction(table_action);
     table_button->setMenu(table_menu);
-    table_button->setPopupMode(QToolButton::MenuButtonPopup);
+    table_button->setPopupMode(QToolButton::DelayedPopup);
     view_toolbar->addWidget(table_button);
 
     QToolBar *toolbar = addToolBar("Plot Controls");
@@ -782,11 +773,6 @@ void MainWindow::applyTargetHeight()
 
 void MainWindow::openFile()
 {
-    if (view_stack->currentWidget() == table_browser)
-    {
-        table_browser->openFile();
-        return;
-    }
     QSettings settings;
     QString last_directory = settings.value("files/lastParquetDirectory", QDir::homePath()).toString();
 
@@ -816,43 +802,34 @@ void MainWindow::showPlot()
 
 void MainWindow::showTable(bool from_current_x)
 {
-    FileTab *tab = nullptr;
+    table_browser->load(current_file_path);
     qsizetype row = 0;
-    if (!current_file_path.isEmpty())
+    if (from_current_x && current_data)
     {
-        tab = table_browser->openFilePath(current_file_path);
-        if (!tab)
+        const double left = plot->xAxis->range().lower;
+        double best_x = std::numeric_limits<double>::infinity();
+        double nearest_distance = std::numeric_limits<double>::infinity();
+        qsizetype nearest_row = 0;
+        bool found = false;
+        for (qsizetype i = 0; i < static_cast<qsizetype>(current_data->raw_idx.size()); ++i)
         {
-            table_action->setChecked(view_stack->currentWidget() == table_browser);
-            return;
-        }
-        if (from_current_x && current_data)
-        {
-            const double left = plot->xAxis->range().lower;
-            double best_x = std::numeric_limits<double>::infinity();
-            double nearest_distance = std::numeric_limits<double>::infinity();
-            qsizetype nearest_row = 0;
-            bool found = false;
-            for (qsizetype i = 0; i < static_cast<qsizetype>(current_data->raw_idx.size()); ++i)
+            const double x = current_data->raw_idx[i];
+            if (!std::isfinite(x))
+                continue;
+            if (std::abs(x - left) < nearest_distance)
             {
-                const double x = current_data->raw_idx[i];
-                if (!std::isfinite(x))
-                    continue;
-                if (std::abs(x - left) < nearest_distance)
-                {
-                    nearest_distance = std::abs(x - left);
-                    nearest_row = i;
-                }
-                if (x >= left && x < best_x)
-                {
-                    best_x = x;
-                    row = i;
-                    found = true;
-                }
+                nearest_distance = std::abs(x - left);
+                nearest_row = i;
             }
-            if (!found)
-                row = nearest_row;
+            if (x >= left && x < best_x)
+            {
+                best_x = x;
+                row = i;
+                found = true;
+            }
         }
+        if (!found)
+            row = nearest_row;
     }
     if (view_stack->currentWidget() == plot_page)
         annotations_visible = !annotation_toolbar->isHidden();
@@ -861,11 +838,9 @@ void MainWindow::showTable(bool from_current_x)
     annotation_toolbar->hide();
     plot_action->setChecked(false);
     table_action->setChecked(true);
-    select_columns_btn->setEnabled(false);
     for (QAction *action : plot_shortcuts)
         action->setEnabled(false);
-    if (tab && from_current_x)
-        tab->showFromRow(row);
+    table_browser->showFromRow(row);
 }
 
 void MainWindow::openParquetFile(const QString &filename)
@@ -890,12 +865,6 @@ void MainWindow::openParquetFile(const QString &filename)
     }
 }
 
-void MainWindow::openTableFiles(const QStringList &filenames)
-{
-    showTable(false);
-    table_browser->openFiles(filenames);
-}
-
 void MainWindow::reopenColumnDialog()
 {
     if (!current_file_path.isEmpty())
@@ -918,23 +887,24 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
 
         QDialog column_dialog(this);
         column_dialog.setWindowTitle("Select Columns and Plot Panels");
-        column_dialog.resize(1100, 720);
+        column_dialog.resize(1380, 780);
         QVBoxLayout *dialog_layout = new QVBoxLayout(&column_dialog);
         QScrollArea *scroll = new QScrollArea(&column_dialog);
         scroll->setWidgetResizable(true);
+        scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
         QWidget *contents = new QWidget(scroll);
         scroll->setWidget(contents);
         dialog_layout->addWidget(scroll);
         QVBoxLayout *contents_layout = new QVBoxLayout(contents);
         QFormLayout *form = new QFormLayout;
         contents_layout->addLayout(form);
-        contents_layout->addStretch();
+        contents_layout->addStretch(INT_MAX); // prevents undesired vertical stretching of form rows
         form->setFormAlignment(Qt::AlignTop);
         QLabel *description = new QLabel(
             "Panels are stacked from top to bottom and share the X-axis. Assign each column to a panel. "
             "Signals display value × multiplier + offset; target multipliers adjust the toolbar target height. "
             "Log axes show positive values only. Click a color to customize it.");
-        description->setWordWrap(true);
+        description->setWordWrap(false);
         form->addRow(description);
 
         QComboBox *x_combo = new QComboBox(&column_dialog);
@@ -967,6 +937,8 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
         panel_count->setRange(1, 16);
         panel_count->setValue(preserve_view ? panel_settings.size() : 1);
         form->addRow("Stacked panels:", panel_count);
+
+        const int placeholder_height = panel_count->height(); // for buttons acting as placeholders to create new rows when clicked
 
         QTableWidget *panel_table = new QTableWidget(0, 7, contents);
         panel_table->setObjectName("panelSettings");
@@ -1190,6 +1162,7 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
                 add_target_row(target_name);
 
         add_target_button = new QPushButton("Add target", targets_widget);
+        add_target_button->setFixedHeight(placeholder_height);
         targets_layout->addWidget(add_target_button);
         connect(add_target_button, &QPushButton::clicked, &column_dialog,
                 [&add_target_row]()
@@ -1248,6 +1221,7 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
                 add_signal_row(signal_name);
 
         add_signal_button = new QPushButton("Add signal", signals_widget);
+        add_signal_button->setFixedHeight(placeholder_height);
         signals_layout->addWidget(add_signal_button);
         connect(add_signal_button, &QPushButton::clicked, &column_dialog,
                 [&add_signal_row]()

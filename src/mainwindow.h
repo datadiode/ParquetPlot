@@ -31,7 +31,7 @@ class QCPAbstractPlottable;
 class QStackedWidget;
 class QToolBar;
 class QAction;
-class TableBrowser;
+class FileTab;
 class QTreeWidget;
 class QTableWidget;
 class SignalTreeWidget;
@@ -96,7 +96,6 @@ public:
     MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
     void openParquetFile(const QString &filename);
-    void openTableFiles(const QStringList &filenames);
 
 protected:
     bool eventFilter(QObject *obj, QEvent *event) override;
@@ -168,7 +167,7 @@ private:
     void openDroppedFormulaFile(const QString &filename);
     QStackedWidget *view_stack;
     QWidget *plot_page;
-    TableBrowser *table_browser;
+    FileTab *table_browser;
     QToolBar *plot_toolbar;
     QToolBar *annotation_toolbar;
     QAction *plot_action;

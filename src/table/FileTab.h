@@ -25,15 +25,14 @@ class FileTab final : public QWidget
     Q_OBJECT
 
 public:
-    explicit FileTab(QString filePath, QWidget *parent = nullptr);
+    explicit FileTab(QWidget *parent = nullptr);
 
-    bool load(QString *errorMessage);
-    QString displayName() const;
-    QString filePath() const;
+    bool load(const QString &filePath);
     bool showFromRow(qsizetype row);
 
 private:
     bool reload();
+    void firstPage();
     void previousPage();
     void nextPage();
     void updatePageControls(qsizetype filteredRows);

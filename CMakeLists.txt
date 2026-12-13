@@ -49,7 +49,6 @@ CPMAddPackage(
 )
 
 add_library(parquetplot_table STATIC
-    src/table/TableBrowser.cpp src/table/TableBrowser.h
     src/table/FileTab.cpp src/table/FileTab.h
     src/table/FilterBuilderWidget.cpp src/table/FilterBuilderWidget.h
     src/table/FilterCondition.h

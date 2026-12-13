@@ -222,8 +222,6 @@ int main(int argc, char *argv[])
     QCommandLineParser parser;
     parser.setApplicationDescription("Plot, annotate, and browse Parquet data");
     parser.addHelpOption();
-    QCommandLineOption table_option({"t", "table"}, "Open files in the table browser");
-    parser.addOption(table_option);
     parser.addPositionalArgument("files", "Parquet files to open", "[files...]");
     parser.process(app);
 
@@ -238,12 +236,7 @@ int main(int argc, char *argv[])
     child->setWindowState(Qt::WindowActive | Qt::WindowMaximized);
 
     const QStringList filenames = parser.positionalArguments();
-    if (parser.isSet(table_option) || filenames.size() > 1)
-    {
-        QTimer::singleShot(0, &window, [&window, filenames, child]()
-                           { child->openTableFiles(filenames); });
-    }
-    else if (!filenames.isEmpty())
+    if (!filenames.isEmpty())
     {
         const QString filename = QFileInfo(filenames.first()).absoluteFilePath();
         QTimer::singleShot(0, &window, [&window, filename, child]()
