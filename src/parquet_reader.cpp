@@ -450,6 +450,17 @@ std::unique_ptr<ParquetData> ParquetReader::read(const std::string &filename,
 
     auto table = read_table(*reader, "Failed to read table: ");
 
+    data->signal_values.reserve(signal_columns.size());
+    for (const std::string &signal_column : signal_columns)
+    {
+        data->signal_values.push_back(get_double_column(table, signal_column));
+    }
+    data->target_values.reserve(trigger_columns.size());
+    for (const std::string &trigger_column : trigger_columns)
+    {
+        data->target_values.push_back(get_int_column(table, trigger_column));
+    }
+
     if (x_column == kMetadataTimeColumn)
     {
         const auto time = find_metadata_time(*reader, filename);
@@ -460,19 +471,14 @@ std::unique_ptr<ParquetData> ParquetReader::read(const std::string &filename,
         for (int64_t i = 0; i < rows; ++i)
             data->raw_idx[static_cast<size_t>(i)] = time->start + static_cast<double>(i) * time->delta;
     }
+    else if (x_column == kRawIdxColumn && !data->signal_values.empty())
+    {
+        data->raw_idx.resize(data->signal_values.front().size());
+        std::iota(data->raw_idx.begin(), data->raw_idx.end(), 0);
+    }
     else
     {
         data->raw_idx = get_double_column(table, x_column);
-    }
-    data->signal_values.reserve(signal_columns.size());
-    for (const std::string &signal_column : signal_columns)
-    {
-        data->signal_values.push_back(get_double_column(table, signal_column));
-    }
-    data->target_values.reserve(trigger_columns.size());
-    for (const std::string &trigger_column : trigger_columns)
-    {
-        data->target_values.push_back(get_int_column(table, trigger_column));
     }
 
     if (data->raw_idx.empty())

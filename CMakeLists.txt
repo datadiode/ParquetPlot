@@ -43,6 +43,9 @@ CPMAddPackage(
             "ARROW_BUILD_TESTS OFF"
             "ARROW_TESTING OFF"
             "ARROW_BUILD_BENCHMARKS OFF"
+            "ARROW_WITH_SNAPPY ON"
+            "SNAPPY_BUILD_TESTS OFF"
+            "SNAPPY_BUILD_BENCHMARKS OFF"
 )
 
 add_library(parquetplot_table STATIC

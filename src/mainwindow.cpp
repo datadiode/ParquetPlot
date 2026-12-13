@@ -229,7 +229,7 @@ void MainWindow::setupUI()
     plot = new QCustomPlot();
     plot->setInteraction(QCP::iRangeDrag, true);
     plot->setInteraction(QCP::iRangeZoom, true);
-    plot->xAxis->setLabel("raw_idx");
+    plot->xAxis->setLabel(QString::fromUtf8(ParquetReader::kRawIdxColumn));
     plot->yAxis->setTickLabels(false);
     panel_rects.append(plot->axisRect());
     panel_legends.append(plot->legend);
@@ -938,8 +938,7 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
         QComboBox *x_combo = new QComboBox(&column_dialog);
         x_combo->setObjectName("xColumn");
         const bool has_metadata_time = ParquetReader::hasMetadataTime(filename.toStdString());
-        if (has_metadata_time)
-            x_combo->addItem(QString::fromUtf8(ParquetReader::kMetadataTimeColumn));
+        x_combo->addItem(QString::fromUtf8(has_metadata_time ?ParquetReader::kMetadataTimeColumn : ParquetReader::kRawIdxColumn));
 
         for (const std::string &name : column_names)
         {
@@ -956,10 +955,8 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
 
         if (preserve_view)
             preselect(x_combo, x_column_name);
-        else if (has_metadata_time)
-            x_combo->setCurrentIndex(0);
         else
-            preselect(x_combo, QString("raw_idx"));
+            x_combo->setCurrentIndex(0);
 
         form->addRow("X axis:", x_combo);
 
@@ -1518,8 +1515,7 @@ void MainWindow::openDroppedParquetFile(const QString &filename)
         QApplication::setOverrideCursor(Qt::WaitCursor);
         QScopeGuard restoreOverrideCursor(QApplication::restoreOverrideCursor);
 
-        std::shared_ptr<ParquetData> data =
-            ParquetReader::read(path, x_column_name.toStdString(), {}, {});
+        std::shared_ptr<ParquetData> data = ParquetReader::read(path, x_column_name.toStdString(), {}, {});
 
         signal_column_names.clear();
         trigger_column_names.clear();

@@ -32,6 +32,8 @@ struct ParquetCellEdit
 class ParquetReader
 {
 public:
+    // Pseudo column name for an x-axis representing the row index.
+    static constexpr const char kRawIdxColumn[] = "<raw_idx>";
     // Pseudo column name for an x-axis synthesized from the "Time" and "clkInUs"
     // metadata entries (embedded key-value metadata or a .metadata sidecar file).
     static constexpr const char kMetadataTimeColumn[] = "<metadata time [us]>";
