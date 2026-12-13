@@ -261,6 +261,7 @@ void MainWindow::setupUI()
     signal_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     signal_table->verticalHeader()->setVisible(false);
     signal_table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+    signal_table->setStyleSheet("QTableWidget { border: none; }");
     auto *plot_splitter = new QSplitter(Qt::Vertical, central);
     plot_splitter->setHandleWidth(10);
     plot_splitter->addWidget(plot_scroll);
@@ -288,6 +289,7 @@ void MainWindow::setupUI()
     signal_tree->setAcceptDrops(true);
     signal_tree->setExpandsOnDoubleClick(false);
     signal_tree->viewport()->installEventFilter(this);
+    signal_tree->setStyleSheet("QTreeWidget { border: none; }");
     connect(signal_tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item, int)
     {
         const QString path = item->data(0, kBrowserFileRole).toString();
@@ -2044,11 +2046,8 @@ std::vector<double> MainWindow::evaluateFormulaSignal(const QString &name, size_
     return values;
 }
 
-int MainWindow::signalAtLegend(QPoint pos) const
+QCPAbstractPlottable *MainWindow::plottableAtLegend(QPoint pos) const
 {
-    if (!current_data)
-        return -1;
-    const int signal_count = static_cast<int>(current_data->signal_values.size());
     for (QCPLegend *legend : panel_legends)
     {
         if (!legend->visible() || !legend->outerRect().contains(pos))
@@ -2058,10 +2057,20 @@ int MainWindow::signalAtLegend(QPoint pos) const
             auto *item = qobject_cast<QCPPlottableLegendItem *>(legend->item(i));
             if (!item || !item->outerRect().contains(pos))
                 continue;
-            for (int g = 0; g < signal_count && g < plot->graphCount(); ++g)
-                if (plot->graph(g) == item->plottable())
-                    return g;
+            return item->plottable();
         }
+    }
+    return nullptr;
+}
+
+int MainWindow::indexOfPlottable(QCPAbstractPlottable *plottable) const
+{
+    if (current_data && plottable)
+    {
+        const int signal_count = static_cast<int>(current_data->signal_values.size());
+        for (int g = 0; g < signal_count && g < plot->graphCount(); ++g)
+            if (plot->graph(g) == plottable)
+                return g;
     }
     return -1;
 }
@@ -3044,14 +3053,26 @@ void MainWindow::handleMousePress(QMouseEvent *event)
 {
     if (event->button() == Qt::RightButton)
     {
-        const int legend_signal = signalAtLegend(event->pos());
-        if (legend_signal != -1)
+        if (QCPAbstractPlottable *plottable = plottableAtLegend(event->pos()))
         {
+            const QString name = plottable->name();
+            QCPPlottableLegendItem *const item = plot->legend->itemWithPlottable(plottable);
             QMenu menu(this);
-            QAction *remove = menu.addAction(
-                QString("Remove \"%1\"").arg(signal_column_names.value(legend_signal)));
-            if (menu.exec(plot->mapToGlobal(event->pos())) == remove)
-                removeSignalFromPlot(legend_signal);
+            QAction *const show = menu.addAction(QString("Show \"%1\"").arg(name));
+            show->setCheckable(true);
+            show->setChecked(plottable->visible());
+            QAction *const remove = menu.addAction(QString("Remove \"%1\"").arg(name));
+            QAction *const choice = menu.exec(plot->mapToGlobal(event->pos()));
+            if (choice == show)
+            {
+                plottable->setVisible(!plottable->visible());
+                item->setTextColor(plottable->visible() ? Qt::black : Qt::gray);
+                plot->replot(QCustomPlot::rpQueuedReplot);
+            }
+            else if (choice == remove)
+            {
+                removeSignalFromPlot(indexOfPlottable(plottable));
+            }
             return;
         }
 
@@ -3075,7 +3096,7 @@ void MainWindow::handleMousePress(QMouseEvent *event)
         return;
     active_panel = clicked_panel;
 
-    legend_drag_signal = signalAtLegend(event->pos());
+    legend_drag_signal = indexOfPlottable(plottableAtLegend(event->pos()));
     if (legend_drag_signal != -1)
     {
         legend_drag_start = event->pos();
