@@ -153,6 +153,22 @@ private:
     QAction *warning_action = nullptr;
 };
 
+class SignalTreeItemDelegate : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        const QTreeWidget *tree = qobject_cast<const QTreeWidget *>(option.widget);
+        QStyleOptionViewItem opt = option;
+        initStyleOption(&opt, index);
+        // If item sits at top level of tree, elide the text from the left so that the filename is visible.
+        if (!tree->model()->parent(index).internalId())
+            opt.textElideMode = Qt::ElideLeft;
+        QStyledItemDelegate::paint(painter, opt, index);
+    }
+};
+
 namespace
 {
 bool assumeTimestampXColumn(const QString& x_column_name)
@@ -265,6 +281,7 @@ void MainWindow::setupUI()
     signal_tree->setObjectName("signalTree");
     signal_tree->setHeaderLabel("");
     signal_tree->createHeaderEdit();
+    signal_tree->setItemDelegate(new SignalTreeItemDelegate(signal_tree));
     signal_tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     signal_tree->setDragEnabled(true);
     signal_tree->setDragDropMode(QAbstractItemView::DragOnly);
