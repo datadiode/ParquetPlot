@@ -314,14 +314,16 @@ void MainWindow::setupToolbar()
     QToolBar *view_toolbar = addToolBar("Views");
     view_toolbar->setObjectName("viewToolbar");
 
-    QPushButton *open_btn = new QPushButton("Open File");
-    connect(open_btn, &QPushButton::clicked, this, &MainWindow::openFile);
+    QToolButton *open_btn = new QToolButton();
+    open_btn->setText("Open File");
+    connect(open_btn, &QToolButton::clicked, this, &MainWindow::openFile);
     view_toolbar->addWidget(open_btn);
 
-    select_columns_btn = new QPushButton("Select Columns");
+    select_columns_btn = new QToolButton();
+    select_columns_btn->setText("Select Columns");
     select_columns_btn->setToolTip("Change the signals and targets plotted from the current file");
     select_columns_btn->setEnabled(false);
-    connect(select_columns_btn, &QPushButton::clicked, this, &MainWindow::reopenColumnDialog);
+    connect(select_columns_btn, &QToolButton::clicked, this, &MainWindow::reopenColumnDialog);
     view_toolbar->addWidget(select_columns_btn);
 
     plot_action = view_toolbar->addAction("Plot", this, &MainWindow::showPlot);
@@ -356,39 +358,46 @@ void MainWindow::setupToolbar()
     annotation_toolbar->setAllowedAreas(Qt::TopToolBarArea);
     annotation_toolbar->setMovable(false);
     annotation_toolbar->setFloatable(false);
+    annotation_toolbar->setVisible(false);
 
-    box_zoom_btn = new QPushButton("Box Zoom");
-    connect(box_zoom_btn, &QPushButton::clicked, this, &MainWindow::setBoxZoomMode);
+    box_zoom_btn = new QToolButton;
+    box_zoom_btn->setText("Box Zoom");
+    connect(box_zoom_btn, &QToolButton::clicked, this, &MainWindow::setBoxZoomMode);
     box_zoom_btn->setCheckable(true);
     toolbar->addWidget(box_zoom_btn);
 
-    x_zoom_btn = new QPushButton("X Zoom");
-    connect(x_zoom_btn, &QPushButton::clicked, this, &MainWindow::setXZoomMode);
+    x_zoom_btn = new QToolButton;
+    x_zoom_btn->setText("X Zoom");
+    connect(x_zoom_btn, &QToolButton::clicked, this, &MainWindow::setXZoomMode);
     x_zoom_btn->setCheckable(true);
     // x_zoom_btn->setToolTip("Shortcut: C");
     toolbar->addWidget(x_zoom_btn);
 
     //
-    y_zoom_btn = new QPushButton("Y Zoom");
-    connect(y_zoom_btn, &QPushButton::clicked, this, &MainWindow::setYZoomMode);
+    y_zoom_btn = new QToolButton;
+    y_zoom_btn->setText("Y Zoom");
+    connect(y_zoom_btn, &QToolButton::clicked, this, &MainWindow::setYZoomMode);
     y_zoom_btn->setCheckable(true);
     toolbar->addWidget(y_zoom_btn);
     //
 
-    add_marker_btn = new QPushButton("Add Marker");
-    connect(add_marker_btn, &QPushButton::clicked, this, &MainWindow::setAddMarkerMode);
+    add_marker_btn = new QToolButton;
+    add_marker_btn->setText("Add Marker");
+    connect(add_marker_btn, &QToolButton::clicked, this, &MainWindow::setAddMarkerMode);
     add_marker_btn->setCheckable(true);
     add_marker_btn->setToolTip("Shortcut: M");
     toolbar->addWidget(add_marker_btn);
 
-    add_fp_marker_btn = new QPushButton("Add FP");
-    connect(add_fp_marker_btn, &QPushButton::clicked, this, &MainWindow::setAddFalsePositiveMode);
+    add_fp_marker_btn = new QToolButton;
+    add_fp_marker_btn->setText("Add FP");
+    connect(add_fp_marker_btn, &QToolButton::clicked, this, &MainWindow::setAddFalsePositiveMode);
     add_fp_marker_btn->setCheckable(true);
     add_fp_marker_btn->setToolTip("Shortcut: P");
     annotation_toolbar->addWidget(add_fp_marker_btn);
 
-    add_fn_marker_btn = new QPushButton("Add FN");
-    connect(add_fn_marker_btn, &QPushButton::clicked, this, &MainWindow::setAddFalseNegativeMode);
+    add_fn_marker_btn = new QToolButton;
+    add_fn_marker_btn->setText("Add FN");
+    connect(add_fn_marker_btn, &QToolButton::clicked, this, &MainWindow::setAddFalseNegativeMode);
     add_fn_marker_btn->setCheckable(true);
     add_fn_marker_btn->setToolTip("Shortcut: N");
     annotation_toolbar->addWidget(add_fn_marker_btn);
@@ -419,8 +428,9 @@ void MainWindow::setupToolbar()
     toolbar->addAction("Zoom Out", this, &MainWindow::zoomOut);
     toolbar->addAction("Fit", this, &MainWindow::fitView);
 
-    undo_btn = new QPushButton("Undo (Ctrl+Z)");
-    connect(undo_btn, &QPushButton::clicked, this, &MainWindow::undoZoom);
+    undo_btn = new QToolButton;
+    undo_btn->setText("Undo");
+    connect(undo_btn, &QToolButton::clicked, this, &MainWindow::undoZoom);
     undo_btn->setEnabled(false);
     toolbar->addWidget(undo_btn);
 
@@ -435,15 +445,16 @@ void MainWindow::setupToolbar()
     target_height_spin->setValue(target_height);
     annotation_toolbar->addWidget(target_height_spin);
 
-    QPushButton *apply_btn = new QPushButton("Apply");
-    connect(apply_btn, &QPushButton::clicked, this, &MainWindow::applyTargetHeight);
+    QToolButton *apply_btn = new QToolButton();
+    apply_btn->setText("Apply");
+    connect(apply_btn, &QToolButton::clicked, this, &MainWindow::applyTargetHeight);
     annotation_toolbar->addWidget(apply_btn);
 
     QToolButton *annotation_toggle = new QToolButton(toolbar);
     annotation_toggle->setObjectName("annotationToolbarToggle");
     annotation_toggle->setDefaultAction(annotation_toolbar->toggleViewAction());
     annotation_toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    annotation_toggle->setArrowType(Qt::DownArrow);
+    annotation_toggle->setArrowType(Qt::RightArrow);
     annotation_toolbar->toggleViewAction()->setToolTip("Show or hide the annotation toolbar");
     connect(annotation_toolbar->toggleViewAction(), &QAction::toggled, annotation_toggle,
             [annotation_toggle](bool visible)
@@ -716,9 +727,9 @@ void MainWindow::zoomIn()
 void MainWindow::zoomOut()
 {
     saveZoomState();
-    plot->xAxis->scaleRange(1.2);
+    plot->xAxis->scaleRange(1.25);
     for (QCPAxisRect *rect : panel_rects)
-        rect->axis(QCPAxis::atLeft)->scaleRange(1.2);
+        rect->axis(QCPAxis::atLeft)->scaleRange(1.25);
     updateMarkerLabelPositions();
     plot->replot();
 }
@@ -1326,6 +1337,7 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
         populateSignalTree(column_names);
         setWindowTitle(QFileInfo(current_file_path).fileName());
         select_columns_btn->setEnabled(true);
+        annotation_toolbar->setVisible(!target_graphs.isEmpty());
         showPlot();
     }
     catch (const std::exception &e)
@@ -2962,13 +2974,11 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
 
 void MainWindow::keyPressEvent(QKeyEvent *event)
 {
-    if (view_stack->currentWidget() != plot_page)
+    if (!plot || !plot->hasFocus())
     {
         QMainWindow::keyPressEvent(event);
         return;
     }
-    if (!plot)
-        return;
 
     if (selected_marker_id != -1 &&
         (event->key() == Qt::Key_Left || event->key() == Qt::Key_Right ||

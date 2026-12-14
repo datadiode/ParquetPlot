@@ -216,6 +216,9 @@ void Main::about()
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+#ifdef _WIN32
+    app.setStyle("windowsvista");
+#endif
     QApplication::setOrganizationName("ParquetPlot");
     QApplication::setApplicationName("ParquetPlot");
 

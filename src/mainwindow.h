@@ -209,14 +209,14 @@ private:
     bool view_dragging = false;
     bool view_drag_active = false;
 
-    QPushButton *box_zoom_btn;
-    QPushButton *x_zoom_btn;
-    QPushButton *y_zoom_btn;
-    QPushButton *add_marker_btn;
-    QPushButton *add_fp_marker_btn;
-    QPushButton *add_fn_marker_btn;
-    QPushButton *undo_btn;
-    QPushButton *select_columns_btn;
+    QToolButton *box_zoom_btn;
+    QToolButton *x_zoom_btn;
+    QToolButton *y_zoom_btn;
+    QToolButton *add_marker_btn;
+    QToolButton *add_fp_marker_btn;
+    QToolButton *add_fn_marker_btn;
+    QToolButton *undo_btn;
+    QToolButton *select_columns_btn;
     class QDoubleSpinBox *target_height_spin;
     double target_height = 1000.0;
 
