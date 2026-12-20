@@ -6,7 +6,9 @@
 
 #include <string>
 #include <vector>
+#include <map>
 #include <memory>
+#include <optional>
 #include <cstdint>
 #include <utility>
 
@@ -20,6 +22,12 @@ struct ParquetData
     std::vector<double> raw_idx;
     std::vector<std::vector<double>> signal_values;
     std::vector<std::vector<int>> target_values;
+};
+
+struct ColumnNames
+    : public std::vector<std::string>
+    , public std::optional<std::map<std::string, std::string>>
+{
 };
 
 struct ParquetCellEdit
@@ -37,19 +45,18 @@ public:
     // Pseudo column name for an x-axis synthesized from the "Time" and "clkInUs"
     // metadata entries (embedded key-value metadata or a .metadata sidecar file).
     static constexpr const char kMetadataTimeColumn[] = "<metadata time [us]>";
-    static bool hasMetadataTime(const std::string &filename);
-    // Returns the file's key-value metadata, followed by the content of a .metadata
-    // sidecar file (if any) under the key "<sidecar>".
-    static std::vector<std::pair<std::string, std::string>> keyValueMetadata(const std::string &filename);
-    static std::vector<std::string> columnNames(const std::string &filename);
+    static bool hasMetadataTime(const ColumnNames &column_names);
+    static ColumnNames columnNames(const std::string &filename);
     // Reads the complete table; transparently inflates gzip-compressed files.
     static std::shared_ptr<arrow::Table> readTable(const std::string &filename);
     static std::unique_ptr<ParquetData> read(const std::string &filename,
                                              const std::string &x_column,
+                                             const ColumnNames &column_names,
                                              const std::vector<std::string> &signal_columns,
                                              const std::vector<std::string> &trigger_columns);
     static void writeEditedCopy(const std::string &input_filename,
                                 const std::string &output_filename,
+                                const ColumnNames &column_names,
                                 const std::vector<ParquetCellEdit> &edits);
 };
 

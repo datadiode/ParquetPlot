@@ -14,9 +14,9 @@
 #include <QPair>
 #include <QStack>
 #include <QStringList>
+#include "parquet_reader.h"
 
 class QCustomPlot;
-class ParquetData;
 class QLabel;
 class QPushButton;
 class QCPGraph;
@@ -112,6 +112,7 @@ private slots:
     void setAddFalsePositiveMode();
     void setAddFalseNegativeMode();
     void exportMarkers();
+	void editMetadataParquet();
     void saveEditedParquet();
     void zoomIn();
     void zoomOut();
@@ -161,7 +162,7 @@ private:
     size_t sampleIndexAt(double x) const;
     void updateSignalTable();
     QString formatXValue(double x) const;
-    void populateSignalTree(const std::vector<std::string> &column_names);
+    void populateSignalTree();
     void addSignalsToPlot(const QStringList &names, int panel);
     void openDroppedParquetFile(const QString &filename);
     void openDroppedFormulaFile(const QString &filename);
@@ -186,7 +187,7 @@ private:
     QList<QCPGraph *> target_graphs;
     QString current_file_path;
     QString x_column_name = "raw_idx";
-    std::vector<std::string> column_names;
+    ColumnNames column_names;
     QStringList signal_column_names = {"ecg1_raw", "puls_raw"};
     QStringList trigger_column_names = {"target"};
     QMap<QString, QColor> custom_plot_colors;

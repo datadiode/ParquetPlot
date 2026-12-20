@@ -139,15 +139,17 @@ if(WIN32)
                 $<TARGET_FILE:${PROJECT_NAME}>
         COMMAND ${CMAKE_COMMAND} -E copy
                 "${CMAKE_SOURCE_DIR}/LICENSE"
-                "${CMAKE_SOURCE_DIR}/example.formula"
-                "${CMAKE_SOURCE_DIR}/clipboard.browser"
-                "${CMAKE_SOURCE_DIR}/FFT.browser"
-                "${CMAKE_SOURCE_DIR}/RMS.browser"
-                "${CMAKE_SOURCE_DIR}/dictionary.browser"
-                "${CMAKE_SOURCE_DIR}/compare-dictionaries.browser"
-                "${CMAKE_SOURCE_DIR}/COMTRADE.browser"
-                "${CMAKE_SOURCE_DIR}/parquetplot-lib.snippet"
-                "${CMAKE_BINARY_DIR}/$<CONFIG>/bin")
+                "${CMAKE_BINARY_DIR}/$<CONFIG>/bin"
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+                "${CMAKE_BINARY_DIR}/$<CONFIG>/bin/tools"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_SOURCE_DIR}/tools"
+                "${CMAKE_BINARY_DIR}/$<CONFIG>/bin/tools"
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+                "${CMAKE_BINARY_DIR}/$<CONFIG>/bin/demo"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_SOURCE_DIR}/demo"
+                "${CMAKE_BINARY_DIR}/$<CONFIG>/bin/demo")
 endif()
 
 target_link_libraries(${PROJECT_NAME} PRIVATE

@@ -29,8 +29,17 @@ ChangesAssociations=yes
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 
+[Types]
+Name: "custom"; Description: "Custom installation"; Flags: iscustom
+
+[Components]
+Name: "tools"; Description: "Tool scripts (SPDX-License-Identifier: CC0-1.0)"
+Name: "demo"; Description: "Demo files (SPDX-License-Identifier: AGPL-3.0-only)"
+
 [Files]
-Source: "{#AppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#AppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "*.pdb,\tools\*,\demo\*"
+Source: "{#AppSourceDir}\tools\*"; DestDir: "{app}\tools\"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: tools
+Source: "{#AppSourceDir}\demo\*"; DestDir: "{app}\demo\"; Flags: ignoreversion recursesubdirs createallsubdirs; Components: demo
 
 [Icons]
 Name: "{autoprograms}\ParquetPlot"; Filename: "{app}\ParquetPlot.exe"; WorkingDir: "{app}"

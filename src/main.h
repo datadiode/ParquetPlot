@@ -18,7 +18,9 @@ private:
     void updateMenus();
     void updateWindowMenu();
     void updateToolsMenu();
+    void updateDemoMenu();
     void openTool();
+    void openDemo();
     void createActions();
     void about();
 
@@ -33,6 +35,7 @@ private:
     QAction *previousAct;
     QAction *windowMenuSeparatorAct;
     QMenu *toolsMenu;
+    QMenu *demoMenu;
     QMenu *helpMenu;
     QAction *aboutAct;
     QAction *aboutQtAct;

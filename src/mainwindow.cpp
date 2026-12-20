@@ -2,7 +2,6 @@
 // Copyright (C) 2026 Furkan Selim Cetin
 
 #include "mainwindow.h"
-#include "parquet_reader.h"
 #include "qcustomplot.h"
 #include "table/FileTab.h"
 #include <QAction>
@@ -420,6 +419,7 @@ void MainWindow::setupToolbar()
 
     annotation_toolbar->addSeparator();
     annotation_toolbar->addAction("Export Markers", this, &MainWindow::exportMarkers);
+    annotation_toolbar->addAction("Edit Metadata", this, &MainWindow::editMetadataParquet);
     annotation_toolbar->addAction("Save Parquet", this, &MainWindow::saveEditedParquet);
 
     toolbar->addSeparator();
@@ -549,18 +549,171 @@ void MainWindow::exportMarkers()
                              QString("Exported markers to %1 and copied them to the clipboard.").arg(filename));
 }
 
+class EnsurePlaceholderRowDelegate final : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void setModelData(QWidget *editor, QAbstractItemModel *model, const QModelIndex &index) const override
+    {
+        // Follow a suggestion from https://forum.qt.io/topic/53337
+        QStyledItemDelegate::setModelData(editor, model, index);
+        if (QLineEdit *lineedit = qobject_cast<QLineEdit *>(editor))
+        {
+            if (lineedit->text().isEmpty())
+            {
+                if (index.row() < model->rowCount() - 1)
+                {
+                    model->removeRow(index.row());
+                }
+            }
+            else if (index.row() == model->rowCount() - 1)
+            {
+                model->insertRow(model->rowCount());
+            }
+        }
+    }
+};
+
+// Modified from https://stackoverflow.com/a/78987444
+// Posted by CPPUIX, modified by community. See post 'Timeline' for change history
+// Retrieved 2026-12-20, License - CC BY-SA 4.0
+// This reworked version of the suggested solution creates the least quirky TAB
+// behavior I managed to achieve. It involves an extra TAB keystroke which closes
+// the persistent editor before it allows the focus to move to the next widget.
+class TableWidget : public QTableWidget
+{
+public:
+    using QTableWidget::QTableWidget;
+
+protected:
+    QModelIndex moveCursor(CursorAction cursorAction, Qt::KeyboardModifiers modifiers) override
+    {
+        struct ParentWidget : public QWidget
+        {
+            using QWidget::focusNextChild;
+            using QWidget::focusPreviousChild;
+        };
+        QModelIndex current = currentIndex();
+        ParentWidget *const parent = static_cast<ParentWidget *>(parentWidget());
+        if (cursorAction == MoveNext && current.row() == rowCount() - 1 && current.column() == columnCount() - 1)
+        {
+            if (isPersistentEditorOpen(item(current.row(), current.column())))
+                parent->focusNextChild();
+        }
+        else if (cursorAction == MovePrevious && current.row() == 0 && current.column() == 0)
+        {
+            if (isPersistentEditorOpen(item(current.row(), current.column())))
+                parent->focusPreviousChild();
+        }
+        else
+        {
+            current = QTableWidget::moveCursor(cursorAction, modifiers);
+        }
+        return current;
+    }
+    void focusInEvent(QFocusEvent *event) override
+    {
+        QTableWidget::focusInEvent(event);
+        QTableWidgetItem *current = nullptr;
+        switch (event->reason())
+        {
+        case Qt::TabFocusReason:
+            current = item(0, 0);
+            break;
+        case Qt::BacktabFocusReason:
+            current = item(rowCount() - 1, columnCount() - 1);
+            break;
+        default:
+            break;
+        }
+        if (current)
+        {
+            setCurrentItem(current);
+            editItem(current);
+        }
+    }
+};
+
+class MetadataDialog : public QDialog
+{
+public:
+    explicit MetadataDialog(ColumnNames &column_names, QWidget *parent = nullptr)
+        : QDialog(parent)
+        , column_names(column_names)
+    {
+        resize(1380, 780);
+        tableWidget = new TableWidget(this);
+        tableWidget->setColumnCount(2);
+        tableWidget->setHorizontalHeaderLabels(QStringList() << "Key" << "Value");
+        tableWidget->setColumnWidth(0, 800);
+        tableWidget->setColumnWidth(1, 500);
+        tableWidget->setSelectionMode(QAbstractItemView::NoSelection);
+        tableWidget->setEditTriggers(QAbstractItemView::AllEditTriggers);
+        tableWidget->setItemDelegateForColumn(0, new EnsurePlaceholderRowDelegate(this));
+        buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        int i = 0;
+        if (column_names)
+        {
+            for (const auto &pair : *column_names)
+            {
+                tableWidget->insertRow(i);
+                tableWidget->setItem(i, 0, new QTableWidgetItem(QString::fromStdString(pair.first)));
+                tableWidget->setItem(i, 1, new QTableWidgetItem(QString::fromStdString(pair.second)));
+                ++i;
+            }
+        }
+        tableWidget->insertRow(i);
+        connect(buttonBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
+        connect(buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
+        QVBoxLayout *mainLayout = new QVBoxLayout;
+        mainLayout->addWidget(tableWidget);
+        mainLayout->addWidget(buttonBox);
+        setLayout(mainLayout);
+        setWindowTitle("Edit Metadata");
+    }
+
+private:
+    void accept() override
+    {
+        ColumnNames new_column_names;
+        new_column_names.optional::emplace();
+        for (int i = 0; i < tableWidget->rowCount(); ++i)
+        {
+            std::pair<std::string, std::string> pair;
+            if (QTableWidgetItem *item = tableWidget->item(i, 0))
+                pair.first = item->text().trimmed().toStdString();
+            if (QTableWidgetItem *item = tableWidget->item(i, 1))
+                pair.second = item->text().trimmed().toStdString();
+            if (!pair.first.empty())
+                new_column_names->insert(pair);
+        }
+        column_names = std::move(new_column_names);
+        QDialog::accept();
+    }
+
+private:
+    ColumnNames &column_names;
+    QTableWidget *tableWidget;
+    QDialogButtonBox *buttonBox;
+};
+
+void MainWindow::editMetadataParquet()
+{
+    if (!current_data || current_file_path.isEmpty())
+    {
+        QMessageBox::warning(this, "Edit Metadata", "Open a Parquet file first.");
+        return;
+    }
+
+    MetadataDialog dialog(column_names, this);
+    dialog.exec();
+}
+
 void MainWindow::saveEditedParquet()
 {
     if (!current_data || current_file_path.isEmpty())
     {
         QMessageBox::warning(this, "Save Edited Parquet", "Open a Parquet file first.");
-        return;
-    }
-
-    if (trigger_column_names.isEmpty())
-    {
-        QMessageBox::warning(this, "Save Edited Parquet",
-                             "Select at least one target column before saving FP/FN changes.");
         return;
     }
 
@@ -574,16 +727,20 @@ void MainWindow::saveEditedParquet()
         }
     }
 
-    QString false_negative_target = trigger_column_names.first();
-    if (has_false_negative && trigger_column_names.size() > 1)
+    QString false_negative_target;
+    if (!trigger_column_names.isEmpty())
     {
-        bool accepted = false;
-        false_negative_target = QInputDialog::getItem(
-            this, "False-negative target",
-            "Apply FN markers to target column:",
-            trigger_column_names, 0, false, &accepted);
-        if (!accepted)
-            return;
+        false_negative_target = trigger_column_names.first();
+        if (has_false_negative && trigger_column_names.size() > 1)
+        {
+            bool accepted = false;
+            false_negative_target = QInputDialog::getItem(
+                this, "False-negative target",
+                "Apply FN markers to target column:",
+                trigger_column_names, 0, false, &accepted);
+            if (!accepted)
+                return;
+        }
     }
 
     std::vector<ParquetCellEdit> edits;
@@ -631,13 +788,6 @@ void MainWindow::saveEditedParquet()
                              marker.type == MarkerType::FalseNegative});
         }
 
-        if (edits.empty())
-        {
-            QMessageBox::information(this, "Save Edited Parquet",
-                                     "There are no FP or FN markers to apply.");
-            return;
-        }
-
         const QFileInfo source_info(current_file_path);
         const QString suggested = source_info.absoluteDir().filePath(
             source_info.completeBaseName() + "_edited.parquet");
@@ -672,7 +822,8 @@ void MainWindow::saveEditedParquet()
         temporary.close();
 
         ParquetReader::writeEditedCopy(current_file_path.toStdString(),
-                                       temporary_name.toStdString(), edits);
+                                       temporary_name.toStdString(),
+                                       column_names, edits);
 
         QFile verified_file(temporary_name);
         if (!verified_file.open(QIODevice::ReadOnly))
@@ -882,7 +1033,7 @@ void MainWindow::reopenColumnDialog()
         selectColumnsForFile(current_file_path, true);
 }
 
-bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_view, const char* preferred_x_column)
+bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_view, const char *preferred_x_column)
 {
     try
     {
@@ -920,7 +1071,7 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
 
         QComboBox *x_combo = new QComboBox(&column_dialog);
         x_combo->setObjectName("xColumn");
-        const bool has_metadata_time = ParquetReader::hasMetadataTime(filename.toStdString());
+        const bool has_metadata_time = ParquetReader::hasMetadataTime(column_names);
         x_combo->addItem(QString::fromUtf8(has_metadata_time ?ParquetReader::kMetadataTimeColumn : ParquetReader::kRawIdxColumn));
 
         for (const std::string &name : column_names)
@@ -1245,11 +1396,6 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
             buttons->button(QDialogButtonBox::Open)->setText("Apply");
         connect(buttons, &QDialogButtonBox::accepted, &column_dialog, [&]()
                 {
-                    if (signal_combos.isEmpty() && target_combos.isEmpty())
-                    {
-                        QMessageBox::warning(&column_dialog, "Select Columns", "Add at least one signal or target.");
-                        return;
-                    }
                     for (int i = 0; i < panel_table->rowCount(); ++i)
                     {
                         const bool logarithmic = static_cast<QComboBox *>(panel_table->cellWidget(i, 2))->currentIndex() == 1;
@@ -1292,6 +1438,7 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
 
         std::shared_ptr<ParquetData> selected_data = ParquetReader::read(filename.toStdString(),
                                                                          selected_x_column.toStdString(),
+                                                                         column_names,
                                                                          selected_signals,
                                                                          selected_targets);
 
@@ -1334,7 +1481,7 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
         setupPlot(current_data, keep_view);
 
         current_file_path = filename;
-        populateSignalTree(column_names);
+        populateSignalTree();
         setWindowTitle(QFileInfo(current_file_path).fileName());
         select_columns_btn->setEnabled(true);
         annotation_toolbar->setVisible(!target_graphs.isEmpty());
@@ -1348,7 +1495,7 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
     return false;
 }
 
-void MainWindow::populateSignalTree(const std::vector<std::string> &column_names)
+void MainWindow::populateSignalTree()
 {
     signal_tree->clear();
     signal_meas_unit.clear();
@@ -1359,8 +1506,7 @@ void MainWindow::populateSignalTree(const std::vector<std::string> &column_names
     js_engine.reset(nullptr);
     try
     {
-        const auto metadata = ParquetReader::keyValueMetadata(current_file_path.toStdString());
-        if (!metadata.empty())
+        if (column_names)
         {
             auto *root = new QTreeWidgetItem(signal_tree);
             root->setText(0, "Metadata");
@@ -1392,7 +1538,7 @@ void MainWindow::populateSignalTree(const std::vector<std::string> &column_names
                     item->setToolTip(0, text);
                 }
             };
-            for (const auto &[key, value] : metadata)
+            for (const auto &[key, value] : *column_names)
             {
                 if (key.ends_with("]unit") && !value.empty())
                 {
@@ -1485,9 +1631,10 @@ void MainWindow::openDroppedParquetFile(const QString &filename)
         const std::string path = filename.toStdString();
 
         column_names.clear();
+        column_names.reset();
         column_names = ParquetReader::columnNames(path);
 
-        if (ParquetReader::hasMetadataTime(path))
+        if (ParquetReader::hasMetadataTime(column_names))
         {
             x_column_name = QString::fromUtf8(ParquetReader::kMetadataTimeColumn);
         }
@@ -1503,7 +1650,7 @@ void MainWindow::openDroppedParquetFile(const QString &filename)
         QApplication::setOverrideCursor(Qt::WaitCursor);
         QScopeGuard restoreOverrideCursor(QApplication::restoreOverrideCursor);
 
-        std::shared_ptr<ParquetData> data = ParquetReader::read(path, x_column_name.toStdString(), {}, {});
+        std::shared_ptr<ParquetData> data = ParquetReader::read(path, x_column_name.toStdString(), column_names, {}, {});
 
         signal_column_names.clear();
         trigger_column_names.clear();
@@ -1514,7 +1661,7 @@ void MainWindow::openDroppedParquetFile(const QString &filename)
         setupPlot(current_data, false);
 
         current_file_path = filename;
-        populateSignalTree(column_names);
+        populateSignalTree();
         setWindowTitle(QFileInfo(current_file_path).fileName());
         select_columns_btn->setEnabled(true);
         showPlot();
@@ -1918,7 +2065,7 @@ void MainWindow::handleSignalSocketMessage(QWebSocket *socket, const QString &me
         try
         {
             values = ParquetReader::read(current_file_path.toStdString(), x_column_name.toStdString(),
-                                         {name.toStdString()}, {})->signal_values.front();
+                                         column_names, {name.toStdString()}, {})->signal_values.front();
         }
         catch (const std::exception &e)
         {
@@ -2126,6 +2273,7 @@ void MainWindow::addSignalsToPlot(const QStringList &names, int panel)
             target_names.push_back(name.toStdString());
         std::shared_ptr<ParquetData> data = ParquetReader::read(current_file_path.toStdString(),
                                                                 x_column_name.toStdString(),
+                                                                column_names,
                                                                 signal_names, target_names);
         if (!formula_signals.isEmpty())
         {
@@ -2157,7 +2305,7 @@ void MainWindow::addSignalsToPlot(const QStringList &names, int panel)
             panel_settings[panel].label = label;
         }
         current_data = std::move(data);
-        setupPlot(current_data, true);
+        setupPlot(current_data, previous_signal_count != 0);
     }
     catch (const std::exception &e)
     {

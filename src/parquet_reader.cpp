@@ -202,6 +202,16 @@ static std::vector<double> get_double_column(const std::shared_ptr<arrow::Table>
                 result.push_back(static_cast<double>(arr->Value(j)));
             }
         }
+        else if (auto arr = std::dynamic_pointer_cast<arrow::BinaryArray>(chunk))
+        {
+            for (int64_t j = 0; j < arr->length(); ++j)
+            {
+                const auto &buff = arr->Value(j);
+                double value = 0;
+                std::from_chars(buff.data(), buff.data() + buff.size(), value);
+                result.push_back(value);
+            }
+        }
         else
         {
             result.resize(total);
@@ -318,101 +328,29 @@ struct MetadataTime
     double delta;
 };
 
-#ifdef METADATA_SIDECAR_FALLBACK
-static std::optional<MetadataTime> parse_metadata_time(const QByteArray &json)
+static std::optional<MetadataTime> find_metadata_time(const ColumnNames &column_names)
 {
-    QJsonParseError error{};
-    const QJsonDocument document = QJsonDocument::fromJson(json, &error);
-    if (error.error != QJsonParseError::NoError || !document.isObject())
-        return std::nullopt;
-    const QJsonObject root = document.object();
-    const QJsonValue clk = root.value("clkInUs");
-    if (!clk.isDouble() || clk.toDouble() <= 0.0)
-        return std::nullopt;
-    double start = 0.0;
-    const QJsonValue timestamp = root.value("timestamp");
-    if (timestamp.isObject() && timestamp.toObject().value("Time").isDouble())
-        start = timestamp.toObject().value("Time").toDouble();
-    else if (root.value("Time").isDouble())
-        start = root.value("Time").toDouble();
-    return MetadataTime{start, clk.toDouble()};
-}
-#endif
-
-static std::optional<MetadataTime> find_metadata_time(parquet::arrow::FileReader &reader,
-                                                      const std::string &filename)
-{
-    const auto metadata = reader.parquet_reader()->metadata();
-    if (metadata)
+    if (column_names)
     {
-        MetadataTime result{};
-        if (const auto kv = metadata->key_value_metadata())
+        const auto startIt = column_names->find("starttime");
+        const auto deltaIt = column_names->find("clkInUs");
+        if (startIt != column_names->end() && deltaIt != column_names->end())
         {
+            MetadataTime result{};
             size_t haveStart = 0;
             size_t haveDelta = 0;
-            for (int64_t i = 0; i < kv->size(); ++i)
-            {
-                const std::string &key = kv->key(i);
-                const std::string &value = kv->value(i);
-                if (key == "starttime")
-                    result.start = std::stod(value, &haveStart);
-                else if (key == "clkInUs")
-                    result.delta = std::stod(value, &haveDelta);
-                if (haveStart && haveDelta)
-                    return result;
-            }
+            result.start = std::stod(startIt->second, &haveStart);
+            result.delta = std::stod(deltaIt->second, &haveDelta);
+            if (haveStart && haveDelta)
+                return result;
         }
     }
-#ifdef METADATA_SIDECAR_FALLBACK
-    const QFileInfo info(QString::fromStdString(filename));
-    QString base = info.fileName();
-    for (const char *suffix : {".gz", ".parquet", ".parq"})
-        if (base.endsWith(suffix, Qt::CaseInsensitive))
-            base.chop(static_cast<int>(std::strlen(suffix)));
-    QFile sidecar(info.dir().filePath(base + ".metadata"));
-    if (sidecar.open(QIODevice::ReadOnly))
-        return parse_metadata_time(sidecar.readAll());
-#endif
     return std::nullopt;
 }
 
-std::vector<std::pair<std::string, std::string>> ParquetReader::keyValueMetadata(const std::string &filename)
+bool ParquetReader::hasMetadataTime(const ColumnNames &column_names)
 {
-    std::vector<std::pair<std::string, std::string>> result;
-    auto reader = open_reader(filename);
-    if (const auto metadata = reader->parquet_reader()->metadata())
-    {
-        if (const auto kv = metadata->key_value_metadata())
-        {
-            for (int64_t i = 0; i < kv->size(); ++i)
-            {
-                if (//!kv->key(i).starts_with('[') &&
-                    !kv->key(i).starts_with("ARROW:") &&
-                    !kv->key(i).starts_with("Module_name_") &&
-                    kv->key(i) != "bin")
-                {
-                    result.emplace_back(kv->key(i), kv->value(i));
-                }
-            }
-        }
-    }
-#ifdef METADATA_SIDECAR_FALLBACK
-    const QFileInfo info(QString::fromStdString(filename));
-    QString base = info.fileName();
-    for (const char *suffix : {".gz", ".parquet", ".parq"})
-        if (base.endsWith(suffix, Qt::CaseInsensitive))
-            base.chop(static_cast<int>(std::strlen(suffix)));
-    QFile sidecar(info.dir().filePath(base + ".metadata"));
-    if (sidecar.open(QIODevice::ReadOnly))
-        result.emplace_back("<sidecar>", sidecar.readAll().toStdString());
-#endif
-    return result;
-}
-
-bool ParquetReader::hasMetadataTime(const std::string &filename)
-{
-    auto reader = open_reader(filename);
-    return find_metadata_time(*reader, filename).has_value();
+    return find_metadata_time(column_names).has_value();
 }
 
 std::shared_ptr<arrow::Table> ParquetReader::readTable(const std::string &filename)
@@ -421,7 +359,7 @@ std::shared_ptr<arrow::Table> ParquetReader::readTable(const std::string &filena
     return read_table(*reader, "Failed to read table: ");
 }
 
-std::vector<std::string> ParquetReader::columnNames(const std::string &filename)
+ColumnNames ParquetReader::columnNames(const std::string &filename)
 {
     auto reader = open_reader(filename);
     std::shared_ptr<arrow::Schema> schema;
@@ -430,18 +368,38 @@ std::vector<std::string> ParquetReader::columnNames(const std::string &filename)
     {
         throw std::runtime_error("Failed to read schema: " + status.ToString());
     }
-
-    std::vector<std::string> names;
+    ColumnNames names;
     names.reserve(schema->num_fields());
     for (const auto &field : schema->fields())
     {
         names.push_back(field->name());
+    }
+    if (const auto metadata = reader->parquet_reader()->metadata())
+    {
+        if (const auto kv = metadata->key_value_metadata())
+        {
+            names.optional::emplace();
+            size_t haveStart = 0;
+            size_t haveDelta = 0;
+            for (int64_t i = 0; i < kv->size(); ++i)
+            {
+                const std::string &key = kv->key(i);
+                const std::string &value = kv->value(i);
+                if (!kv->key(i).starts_with("ARROW:") &&
+                    !kv->key(i).starts_with("Module_name_") &&
+                    kv->key(i) != "bin")
+                {
+                    names->insert(std::make_pair(key, value));
+                }
+            }
+        }
     }
     return names;
 }
 
 std::unique_ptr<ParquetData> ParquetReader::read(const std::string &filename,
                                                  const std::string &x_column,
+                                                 const ColumnNames &column_names,
                                                  const std::vector<std::string> &signal_columns,
                                                  const std::vector<std::string> &trigger_columns)
 {
@@ -463,7 +421,7 @@ std::unique_ptr<ParquetData> ParquetReader::read(const std::string &filename,
 
     if (x_column == kMetadataTimeColumn)
     {
-        const auto time = find_metadata_time(*reader, filename);
+        const auto time = find_metadata_time(column_names);
         if (!time)
             throw std::runtime_error("No usable time metadata (Time/clkInUs) found");
         const int64_t rows = table->num_rows();
@@ -471,19 +429,14 @@ std::unique_ptr<ParquetData> ParquetReader::read(const std::string &filename,
         for (int64_t i = 0; i < rows; ++i)
             data->raw_idx[static_cast<size_t>(i)] = time->start + static_cast<double>(i) * time->delta;
     }
-    else if (x_column == kRawIdxColumn && !data->signal_values.empty())
-    {
-        data->raw_idx.resize(data->signal_values.front().size());
-        std::iota(data->raw_idx.begin(), data->raw_idx.end(), 0);
-    }
-    else
+    else if (x_column != kRawIdxColumn)
     {
         data->raw_idx = get_double_column(table, x_column);
     }
-
-    if (data->raw_idx.empty())
+    else if (!data->signal_values.empty())
     {
-        throw std::runtime_error("The selected columns contain no rows");
+        data->raw_idx.resize(data->signal_values.front().size());
+        std::iota(data->raw_idx.begin(), data->raw_idx.end(), 0);
     }
 
     return data;
@@ -592,10 +545,9 @@ static std::shared_ptr<arrow::ChunkedArray> edit_target_column(
 
 void ParquetReader::writeEditedCopy(const std::string &input_filename,
                                     const std::string &output_filename,
+                                    const ColumnNames &column_names,
                                     const std::vector<ParquetCellEdit> &edits)
 {
-    if (edits.empty())
-        throw std::runtime_error("No FP/FN changes were supplied");
     if (input_filename == output_filename)
         throw std::runtime_error("The source Parquet file cannot be overwritten");
 
@@ -676,7 +628,13 @@ void ParquetReader::writeEditedCopy(const std::string &input_filename,
     }
     if (row_offset != edited_table->num_rows())
         throw std::runtime_error("Source row-group metadata does not cover every table row");
-
+    if (column_names)
+    {
+        const std::unordered_map<std::string, std::string> map(column_names->begin(), column_names->end());
+        auto status = writer->AddKeyValueMetadata(std::make_shared<::arrow::KeyValueMetadata>(map));
+        if (!status.ok())
+            throw std::runtime_error("Failed to add key/value metadata: " + status.ToString());
+    }
     auto status = writer->Close();
     if (!status.ok())
         throw std::runtime_error("Failed to finalize Parquet data: " + status.ToString());
@@ -689,7 +647,7 @@ void ParquetReader::writeEditedCopy(const std::string &input_filename,
         verification_reader->parquet_reader()->metadata();
     auto verified_table = read_table(*verification_reader, "Failed to verify saved Parquet table: ");
 
-    if (!verified_table->schema()->Equals(*edited_table->schema(), true))
+    if (!column_names && !verified_table->schema()->Equals(*edited_table->schema(), true))
         throw std::runtime_error("Saved Parquet schema or schema metadata differs from the source");
 
     const arrow::EqualOptions equal_options = arrow::EqualOptions::Defaults().nans_equal(true);

@@ -116,7 +116,7 @@ void Main::updateWindowMenu()
 void Main::updateToolsMenu()
 {
     toolsMenu->clear();
-    QDir toolsDir(QCoreApplication::applicationDirPath());
+    QDir toolsDir(QCoreApplication::applicationDirPath() + "/tools");
     for (const QString &fileName : toolsDir.entryList(QDir::Files))
     {
         if (fileName.endsWith(".formula") || fileName.endsWith(".browser"))
@@ -126,13 +126,36 @@ void Main::updateToolsMenu()
 	}
 }
 
+void Main::updateDemoMenu()
+{
+    demoMenu->clear();
+    QDir toolsDir(QCoreApplication::applicationDirPath() + "/demo");
+    for (const QString &fileName : toolsDir.entryList(QDir::Files))
+    {
+        if (fileName.endsWith(".parquet"))
+        {
+            demoMenu->addAction(fileName, this, &Main::openDemo);
+        }
+    }
+}
+
 void Main::openTool()
 {
     if (MainWindow* child = qobject_cast<MainWindow*>(mdiArea->activeSubWindow()->widget()))
     {
         auto sender = qobject_cast<QAction*>(QObject::sender());
         QString path = QCoreApplication::applicationDirPath();
-        child->openParquetFile(path + "/" + sender->text());
+        child->openParquetFile(path + "/tools/" + sender->text());
+    }
+}
+
+void Main::openDemo()
+{
+    if (MainWindow* child = qobject_cast<MainWindow*>(mdiArea->activeSubWindow()->widget()))
+    {
+        auto sender = qobject_cast<QAction*>(QObject::sender());
+        QString path = QCoreApplication::applicationDirPath();
+        child->openParquetFile(path + "/demo/" + sender->text());
     }
 }
 
@@ -188,8 +211,17 @@ void Main::createActions()
 
     menuBar()->addSeparator();
 
-    toolsMenu = menuBar()->addMenu(tr("&Tools"));
-    connect(toolsMenu, &QMenu::aboutToShow, this, &Main::updateToolsMenu);
+    if (QFileInfo(QCoreApplication::applicationDirPath() + "/tools").isDir())
+    {
+        toolsMenu = menuBar()->addMenu(tr("&Tools"));
+        connect(toolsMenu, &QMenu::aboutToShow, this, &Main::updateToolsMenu);
+    }
+
+    if (QFileInfo(QCoreApplication::applicationDirPath() + "/demo").isDir())
+    {
+        demoMenu = menuBar()->addMenu(tr("&Demo"));
+        connect(demoMenu, &QMenu::aboutToShow, this, &Main::updateDemoMenu);
+    }
 
     helpMenu = menuBar()->addMenu(tr("&Help"));
 
