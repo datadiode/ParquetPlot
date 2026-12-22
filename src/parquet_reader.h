@@ -21,7 +21,6 @@ struct ParquetData
 {
     std::vector<double> raw_idx;
     std::vector<std::vector<double>> signal_values;
-    std::vector<std::vector<int>> target_values;
 };
 
 struct ColumnNames
@@ -52,8 +51,7 @@ public:
     static std::unique_ptr<ParquetData> read(const std::string &filename,
                                              const std::string &x_column,
                                              const ColumnNames &column_names,
-                                             const std::vector<std::string> &signal_columns,
-                                             const std::vector<std::string> &trigger_columns);
+                                             const std::vector<std::string> &signal_columns);
     static void writeEditedCopy(const std::string &input_filename,
                                 const std::string &output_filename,
                                 const ColumnNames &column_names,

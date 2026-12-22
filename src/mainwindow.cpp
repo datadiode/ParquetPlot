@@ -312,11 +312,9 @@ void MainWindow::setupToolbar()
 {
     QToolBar *view_toolbar = addToolBar("Views");
     view_toolbar->setObjectName("viewToolbar");
+	view_toolbar->setIconSize(QSize(16, 16));
 
-    QToolButton *open_btn = new QToolButton();
-    open_btn->setText("Open File");
-    connect(open_btn, &QToolButton::clicked, this, &MainWindow::openFile);
-    view_toolbar->addWidget(open_btn);
+    view_toolbar->addAction(QIcon::fromTheme(QIcon::ThemeIcon::DocumentOpen), "Open File", this, &MainWindow::openFile);
 
     select_columns_btn = new QToolButton();
     select_columns_btn->setText("Select Columns");
@@ -346,60 +344,58 @@ void MainWindow::setupToolbar()
     table_button->setPopupMode(QToolButton::DelayedPopup);
     view_toolbar->addWidget(table_button);
 
-    QToolBar *toolbar = addToolBar("Plot Controls");
-    plot_toolbar = toolbar;
-    toolbar->setObjectName("plotToolbar");
-    toolbar->setIconSize(QSize(16, 16));
+    plot_toolbar = addToolBar("Plot Controls");
+    plot_toolbar->setObjectName("plotToolbar");
+    plot_toolbar->setIconSize(QSize(16, 16));
 
-    addToolBarBreak(Qt::TopToolBarArea);
-    annotation_toolbar = addToolBar("Annotations");
-    annotation_toolbar->setObjectName("annotationToolbar");
-    annotation_toolbar->setAllowedAreas(Qt::TopToolBarArea);
-    annotation_toolbar->setMovable(false);
-    annotation_toolbar->setFloatable(false);
-    annotation_toolbar->setVisible(false);
-
+    // Zoom
     box_zoom_btn = new QToolButton;
     box_zoom_btn->setText("Box Zoom");
     connect(box_zoom_btn, &QToolButton::clicked, this, &MainWindow::setBoxZoomMode);
     box_zoom_btn->setCheckable(true);
-    toolbar->addWidget(box_zoom_btn);
-
+    plot_toolbar->addWidget(box_zoom_btn);
     x_zoom_btn = new QToolButton;
     x_zoom_btn->setText("X Zoom");
     connect(x_zoom_btn, &QToolButton::clicked, this, &MainWindow::setXZoomMode);
     x_zoom_btn->setCheckable(true);
     // x_zoom_btn->setToolTip("Shortcut: C");
-    toolbar->addWidget(x_zoom_btn);
-
-    //
+    plot_toolbar->addWidget(x_zoom_btn);
     y_zoom_btn = new QToolButton;
     y_zoom_btn->setText("Y Zoom");
     connect(y_zoom_btn, &QToolButton::clicked, this, &MainWindow::setYZoomMode);
     y_zoom_btn->setCheckable(true);
-    toolbar->addWidget(y_zoom_btn);
-    //
+    plot_toolbar->addWidget(y_zoom_btn);
+    plot_toolbar->addAction(QIcon::fromTheme(QIcon::ThemeIcon::ZoomIn), "Zoom In", this, &MainWindow::zoomIn);
+    plot_toolbar->addAction(QIcon::fromTheme(QIcon::ThemeIcon::ZoomOut), "Zoom Out", this, &MainWindow::zoomOut);
+    plot_toolbar->addAction(QIcon::fromTheme(QIcon::ThemeIcon::ZoomFitBest), "Fit", this, &MainWindow::fitView);
+    undo_btn = new QToolButton;
+    undo_btn->setToolTip("Undo");
+    undo_btn->setIcon(QIcon::fromTheme(QIcon::ThemeIcon::EditUndo));
+    connect(undo_btn, &QToolButton::clicked, this, &MainWindow::undoZoom);
+    undo_btn->setEnabled(false);
+    plot_toolbar->addWidget(undo_btn);
 
+    plot_toolbar->addSeparator();
+
+    // Markers
     add_marker_btn = new QToolButton;
     add_marker_btn->setText("Add Marker");
     connect(add_marker_btn, &QToolButton::clicked, this, &MainWindow::setAddMarkerMode);
     add_marker_btn->setCheckable(true);
     add_marker_btn->setToolTip("Shortcut: M");
-    toolbar->addWidget(add_marker_btn);
-
+    plot_toolbar->addWidget(add_marker_btn);
     add_fp_marker_btn = new QToolButton;
     add_fp_marker_btn->setText("Add FP");
     connect(add_fp_marker_btn, &QToolButton::clicked, this, &MainWindow::setAddFalsePositiveMode);
     add_fp_marker_btn->setCheckable(true);
     add_fp_marker_btn->setToolTip("Shortcut: P");
-    annotation_toolbar->addWidget(add_fp_marker_btn);
-
+    plot_toolbar->addWidget(add_fp_marker_btn);
     add_fn_marker_btn = new QToolButton;
     add_fn_marker_btn->setText("Add FN");
     connect(add_fn_marker_btn, &QToolButton::clicked, this, &MainWindow::setAddFalseNegativeMode);
     add_fn_marker_btn->setCheckable(true);
     add_fn_marker_btn->setToolTip("Shortcut: N");
-    annotation_toolbar->addWidget(add_fn_marker_btn);
+    plot_toolbar->addWidget(add_fn_marker_btn);
 
     auto addWindowShortcut = [this](const QString &text, const QKeySequence &shortcut, auto slot)
     {
@@ -417,51 +413,25 @@ void MainWindow::setupToolbar()
     addWindowShortcut("Toggle Add FP", QKeySequence("P"), &MainWindow::setAddFalsePositiveMode);
     addWindowShortcut("Toggle Add FN", QKeySequence("N"), &MainWindow::setAddFalseNegativeMode);
 
-    annotation_toolbar->addSeparator();
-    annotation_toolbar->addAction("Export Markers", this, &MainWindow::exportMarkers);
-    annotation_toolbar->addAction("Edit Metadata", this, &MainWindow::editMetadataParquet);
-    annotation_toolbar->addAction("Save Parquet", this, &MainWindow::saveEditedParquet);
+    plot_toolbar->addSeparator();
+    plot_toolbar->addAction("Export Markers", this, &MainWindow::exportMarkers);
+    plot_toolbar->addAction("Edit Metadata", this, &MainWindow::editMetadataParquet);
+    plot_toolbar->addAction(QIcon::fromTheme(QIcon::ThemeIcon::DocumentSave), "Save Parquet", this, &MainWindow::saveEditedParquet);
 
-    toolbar->addSeparator();
+    plot_toolbar->addSeparator();
 
-    toolbar->addAction("Zoom In", this, &MainWindow::zoomIn);
-    toolbar->addAction("Zoom Out", this, &MainWindow::zoomOut);
-    toolbar->addAction("Fit", this, &MainWindow::fitView);
-
-    undo_btn = new QToolButton;
-    undo_btn->setText("Undo");
-    connect(undo_btn, &QToolButton::clicked, this, &MainWindow::undoZoom);
-    undo_btn->setEnabled(false);
-    toolbar->addWidget(undo_btn);
-
-    toolbar->addSeparator();
-
-    annotation_toolbar->addSeparator();
-    annotation_toolbar->addWidget(new QLabel("Target height:"));
+    plot_toolbar->addWidget(new QLabel("Target height:"));
     target_height_spin = new QDoubleSpinBox();
     target_height_spin->setRange(-1e6, 1e6);
     target_height_spin->setSingleStep(0.1);
     target_height_spin->setDecimals(4);
     target_height_spin->setValue(target_height);
-    annotation_toolbar->addWidget(target_height_spin);
+    plot_toolbar->addWidget(target_height_spin);
 
     QToolButton *apply_btn = new QToolButton();
     apply_btn->setText("Apply");
     connect(apply_btn, &QToolButton::clicked, this, &MainWindow::applyTargetHeight);
-    annotation_toolbar->addWidget(apply_btn);
-
-    QToolButton *annotation_toggle = new QToolButton(toolbar);
-    annotation_toggle->setObjectName("annotationToolbarToggle");
-    annotation_toggle->setDefaultAction(annotation_toolbar->toggleViewAction());
-    annotation_toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    annotation_toggle->setArrowType(Qt::RightArrow);
-    annotation_toolbar->toggleViewAction()->setToolTip("Show or hide the annotation toolbar");
-    connect(annotation_toolbar->toggleViewAction(), &QAction::toggled, annotation_toggle,
-            [annotation_toggle](bool visible)
-            {
-                annotation_toggle->setArrowType(visible ? Qt::DownArrow : Qt::RightArrow);
-            });
-    toolbar->addWidget(annotation_toggle);
+    plot_toolbar->addWidget(apply_btn);
 
     setXZoomMode(); // for convenience, start in x zoom mode
 }
@@ -728,16 +698,17 @@ void MainWindow::saveEditedParquet()
     }
 
     QString false_negative_target;
-    if (!trigger_column_names.isEmpty())
+    if (!target_graphs.isEmpty())
     {
-        false_negative_target = trigger_column_names.first();
-        if (has_false_negative && trigger_column_names.size() > 1)
+        false_negative_target = target_graphs.first()->name();
+        if (has_false_negative && target_graphs.size() > 1)
         {
             bool accepted = false;
             false_negative_target = QInputDialog::getItem(
                 this, "False-negative target",
                 "Apply FN markers to target column:",
-                trigger_column_names, 0, false, &accepted);
+                signal_column_names.sliced(0, target_graphs.size()),
+                0, false, &accepted);
             if (!accepted)
                 return;
         }
@@ -779,9 +750,9 @@ void MainWindow::saveEditedParquet()
             if (marker.type == MarkerType::FalsePositive)
             {
                 const int target_index = target_graphs.indexOf(plot->graph(marker.curve_index));
-                if (target_index < 0 || target_index >= trigger_column_names.size())
+                if (target_index < 0 || target_index >= target_graphs.size())
                     throw std::runtime_error("Could not determine the target column for an FP marker.");
-                target_name = trigger_column_names[target_index];
+                target_name = target_graphs[target_index]->name();
             }
 
             edits.push_back({target_name.toStdString(), matching_row,
@@ -948,11 +919,8 @@ void MainWindow::openFile()
 
 void MainWindow::showPlot()
 {
-    if (view_stack->currentWidget() == plot_page)
-        annotations_visible = !annotation_toolbar->isHidden();
     view_stack->setCurrentWidget(plot_page);
     plot_toolbar->show();
-    annotation_toolbar->setVisible(annotations_visible);
     plot_action->setChecked(true);
     table_action->setChecked(false);
     select_columns_btn->setEnabled(current_data != nullptr);
@@ -993,11 +961,8 @@ void MainWindow::showTable(bool from_current_x)
         if (!found)
             row = nearest_row;
     }
-    if (view_stack->currentWidget() == plot_page)
-        annotations_visible = !annotation_toolbar->isHidden();
     view_stack->setCurrentWidget(table_browser);
     plot_toolbar->hide();
-    annotation_toolbar->hide();
     plot_action->setChecked(false);
     table_action->setChecked(true);
     for (QAction *action : plot_shortcuts)
@@ -1168,10 +1133,9 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
 
         auto add_series_controls = [&](bool target, QComboBox *combo, QHBoxLayout *layout, QWidget *row)
         {
-            const int index = (target ? target_combos : signal_combos).indexOf(combo);
-            const auto &settings_list = target ? target_settings : signal_settings;
-            const PlotSeriesSettings settings = preserve_view && index < settings_list.size()
-                                                    ? settings_list[index] : PlotSeriesSettings{};
+            const int index = (target ? target_combos.indexOf(combo) : target_combos.size() + signal_combos.indexOf(combo));
+            const PlotSeriesSettings settings = preserve_view && index < signal_settings.size()
+                                                ? signal_settings[index] : PlotSeriesSettings{};
             auto *panel = new QSpinBox(row);
             panel->setObjectName(target ? "targetPanel" : "signalPanel");
             panel->setPrefix("Panel ");
@@ -1217,7 +1181,7 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
                 return;
 
             const int row_index = target ? target_combos.indexOf(combo) : signal_combos.indexOf(combo);
-            const int automatic_index = (target ? signal_combos.size() : 0) + std::max(0, row_index);
+            const int automatic_index = (target ? 0 : target_combos.size()) + std::max(0, row_index);
             const QString key = color_key(target, combo->currentText());
             const bool is_custom = pending_colors.contains(key);
             const QColor color = is_custom ? pending_colors.value(key) : automaticPlotColor(automatic_index);
@@ -1318,7 +1282,9 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
                     });
         };
 
-        const QStringList initial_targets = preserve_view ? trigger_column_names : QStringList{"target"};
+        QStringList initial_targets = preserve_view
+                                    ? signal_column_names.sliced(0, target_graphs.size())
+                                    : QStringList{"target"};
         for (const QString &target_name : initial_targets)
             if (preserve_view || x_combo->findText(target_name) >= 0)
                 add_target_row(target_name);
@@ -1375,9 +1341,9 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
             refresh_all_colors();
         };
 
-        const QStringList initial_signals = preserve_view
-                                                ? signal_column_names
-                                                : QStringList{"ecg1_raw", "puls_raw"};
+        QStringList initial_signals = preserve_view
+                                    ? signal_column_names.sliced(target_graphs.size())
+                                    : QStringList{"ecg1_raw", "puls_raw"};
         for (const QString &signal_name : initial_signals)
             if (preserve_view || x_combo->findText(signal_name) >= 0)
                 add_signal_row(signal_name);
@@ -1418,29 +1384,27 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
             return false;
 
         const QString selected_x_column = x_combo->currentText();
-        QStringList selected_target_names;
-        std::vector<std::string> selected_targets;
-        selected_targets.reserve(target_combos.size());
-        for (QComboBox *combo : target_combos)
-        {
-            selected_target_names.append(combo->currentText());
-            selected_targets.push_back(combo->currentText().toStdString());
-        }
-
         QStringList selected_signal_names;
         std::vector<std::string> selected_signals;
-        selected_signals.reserve(signal_combos.size());
+        selected_signals.reserve(target_combos.size() + signal_combos.size());
+        for (QComboBox *combo : target_combos)
+        {
+            const QString name = combo->currentText();
+            selected_signal_names.append(name);
+            selected_signals.push_back(name.toStdString());
+        }
+
         for (QComboBox *combo : signal_combos)
         {
-            selected_signal_names.append(combo->currentText());
-            selected_signals.push_back(combo->currentText().toStdString());
+            const QString name = combo->currentText();
+            selected_signal_names.append(name);
+            selected_signals.push_back(name.toStdString());
         }
 
         std::shared_ptr<ParquetData> selected_data = ParquetReader::read(filename.toStdString(),
                                                                          selected_x_column.toStdString(),
                                                                          column_names,
-                                                                         selected_signals,
-                                                                         selected_targets);
+                                                                         selected_signals);
 
         QList<PlotPanelSettings> selected_panels;
         for (int i = 0; i < panel_table->rowCount(); ++i)
@@ -1468,13 +1432,14 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
             }
             return result;
         };
-        signal_settings = selected_series(signal_combos);
-        target_settings = selected_series(target_combos);
+
+        target_graphs.clear();
+        target_graphs.resize(target_combos.size());
+        signal_settings = selected_series(target_combos) + selected_series(signal_combos);
         panel_settings = selected_panels;
 
         const bool keep_view = preserve_view && selected_x_column == x_column_name;
         x_column_name = selected_x_column;
-        trigger_column_names = selected_target_names;
         signal_column_names = selected_signal_names;
         custom_plot_colors = pending_colors;
         current_data = std::move(selected_data);
@@ -1484,7 +1449,6 @@ bool MainWindow::selectColumnsForFile(const QString &filename, bool preserve_vie
         populateSignalTree();
         setWindowTitle(QFileInfo(current_file_path).fileName());
         select_columns_btn->setEnabled(true);
-        annotation_toolbar->setVisible(!target_graphs.isEmpty());
         showPlot();
     }
     catch (const std::exception &e)
@@ -1650,12 +1614,11 @@ void MainWindow::openDroppedParquetFile(const QString &filename)
         QApplication::setOverrideCursor(Qt::WaitCursor);
         QScopeGuard restoreOverrideCursor(QApplication::restoreOverrideCursor);
 
-        std::shared_ptr<ParquetData> data = ParquetReader::read(path, x_column_name.toStdString(), column_names, {}, {});
+        std::shared_ptr<ParquetData> data = ParquetReader::read(path, x_column_name.toStdString(), column_names, {});
 
+        target_graphs.clear();
         signal_column_names.clear();
-        trigger_column_names.clear();
         signal_settings.clear();
-        target_settings.clear();
         panel_settings = {PlotPanelSettings{}};
         current_data = std::move(data);
         setupPlot(current_data, false);
@@ -2065,7 +2028,7 @@ void MainWindow::handleSignalSocketMessage(QWebSocket *socket, const QString &me
         try
         {
             values = ParquetReader::read(current_file_path.toStdString(), x_column_name.toStdString(),
-                                         column_names, {name.toStdString()}, {})->signal_values.front();
+                                         column_names, {name.toStdString()})->signal_values.front();
         }
         catch (const std::exception &e)
         {
@@ -2179,7 +2142,7 @@ std::vector<double> MainWindow::evaluateFormulaSignal(const QString &name, size_
     return values;
 }
 
-QCPAbstractPlottable *MainWindow::plottableAtLegend(QPoint pos) const
+QCPPlottableLegendItem *MainWindow::itemAt(QPoint pos) const
 {
     for (QCPLegend *legend : panel_legends)
     {
@@ -2190,7 +2153,7 @@ QCPAbstractPlottable *MainWindow::plottableAtLegend(QPoint pos) const
             auto *item = qobject_cast<QCPPlottableLegendItem *>(legend->item(i));
             if (!item || !item->outerRect().contains(pos))
                 continue;
-            return item->plottable();
+            return item;
         }
     }
     return nullptr;
@@ -2210,10 +2173,9 @@ int MainWindow::indexOfPlottable(QCPAbstractPlottable *plottable) const
 
 void MainWindow::moveSignalToPanel(int signal_index, int panel)
 {
-    if (signal_index < 0 || signal_index >= signal_column_names.size())
+    if (signal_index < 0 || signal_index >= static_cast<int>(signal_column_names.size()))
         return;
-    while (signal_settings.size() < signal_column_names.size())
-        signal_settings.append(PlotSeriesSettings{});
+    signal_settings.resize(signal_column_names.size());
     if (panel < 0)
     {
         PlotPanelSettings settings;
@@ -2248,11 +2210,10 @@ void MainWindow::addSignalsToPlot(const QStringList &names, int panel)
     QStringList new_signals = signal_column_names;
     const qsizetype previous_signal_count = signal_column_names.size();
     QList<PlotSeriesSettings> new_settings = signal_settings;
-    while (new_settings.size() < new_signals.size())
-        new_settings.append(PlotSeriesSettings{});
+	new_settings.resize(new_signals.size());
     for (const QString &name : names)
     {
-        if (new_signals.contains(name) || trigger_column_names.contains(name))
+        if (new_signals.contains(name))
             continue;
         new_signals.append(name);
         PlotSeriesSettings settings;
@@ -2268,13 +2229,9 @@ void MainWindow::addSignalsToPlot(const QStringList &names, int panel)
         for (const QString &name : new_signals)
             if (!formula_signals.contains(name))
                 signal_names.push_back(name.toStdString());
-        std::vector<std::string> target_names;
-        for (const QString &name : trigger_column_names)
-            target_names.push_back(name.toStdString());
         std::shared_ptr<ParquetData> data = ParquetReader::read(current_file_path.toStdString(),
                                                                 x_column_name.toStdString(),
-                                                                column_names,
-                                                                signal_names, target_names);
+                                                                column_names, signal_names);
         if (!formula_signals.isEmpty())
         {
             // Interleave formula results with the columns read from the file.
@@ -2420,7 +2377,7 @@ void MainWindow::fitPanelRanges()
         for (QCPAxis *axis : panel_rects[i]->axes())
         {
             for (QCPGraph *graph : panel_rects[i]->graphs())
-                if (graph->valueAxis() == axis)
+                if (graph->valueAxis() == axis && !isTargetGraph(graph))
                     axis = nullptr;
             if (axis && axis->axisType() == QCPAxis::atLeft)
             {
@@ -2453,7 +2410,6 @@ void MainWindow::setupPlot(const std::shared_ptr<ParquetData> &data, bool preser
     markers.clear();
     next_marker_id = 0;
     selected_marker_id = -1;
-    target_graphs.clear();
     dragging = false;
     view_dragging = false;
     view_drag_active = false;
@@ -2464,8 +2420,11 @@ void MainWindow::setupPlot(const std::shared_ptr<ParquetData> &data, bool preser
     undo_btn->setEnabled(false);
     setupPanels();
 
+    target_graphs.assign(target_graphs.size(), nullptr);
+    updateTargetPlot();
+
     QVector<double> x(data->raw_idx.begin(), data->raw_idx.end());
-    for (int i = 0; i < static_cast<int>(data->signal_values.size()); ++i)
+    for (int i = static_cast<int>(target_graphs.size()); i < static_cast<int>(data->signal_values.size()); ++i)
     {
         const PlotSeriesSettings settings = signal_settings.value(i);
         const int panel = std::clamp(settings.panel, 0, static_cast<int>(panel_rects.size()) - 1);
@@ -2478,7 +2437,7 @@ void MainWindow::setupPlot(const std::shared_ptr<ParquetData> &data, bool preser
         QCPAxis *y_axis = panel_rects[panel]->axis(QCPAxis::atLeft);
         if (const auto &assoc = signal_meas_unit.find(signal_column_names[i]); assoc != signal_meas_unit.end())
         {
-            if (i > 0)
+            if (i > static_cast<int>(target_graphs.size()))
             {
                 y_axis = nullptr;
                 for (int j = 0, n = panel_rects[panel]->axisCount(QCPAxis::atLeft); j < n; ++j)
@@ -2503,17 +2462,15 @@ void MainWindow::setupPlot(const std::shared_ptr<ParquetData> &data, bool preser
         graph->setLineStyle(settings.style == 2 ? QCPGraph::lsNone :
                             settings.style == 1 ? QCPGraph::lsStepLeft : QCPGraph::lsLine);
         graph->setScatterStyle(settings.style == 2 ? QCPScatterStyle(QCPScatterStyle::ssDisc, 4) : QCPScatterStyle());
-        graph->setPen(QPen(plotColor(false, i), 1));
+        graph->setPen(QPen(plotColor(i), 1));
         graph->addToLegend(panel_legends[panel]);
         panel_legends[panel]->setVisible(true);
     }
-    updateTargetPlot();
     if (!preserve_view || data->signal_values.empty())
         cursors_valid = false;
-    if (!cursors_valid && !data->signal_values.empty() && !data->raw_idx.empty())
+    if (!cursors_valid && data->signal_values.size() > target_graphs.size() && !data->raw_idx.empty())
     {
-        const size_t count = std::min(data->raw_idx.size(), data->signal_values.front().size());
-        if (count > 0)
+        if (const size_t count = std::min(data->raw_idx.size(), data->signal_values.front().size()))
         {
             cursor_x[0] = data->raw_idx[0];
             cursor_x[1] = data->raw_idx[count - 1];
@@ -2690,7 +2647,7 @@ void MainWindow::updateSignalTable()
         {
             auto *item = new QTableWidgetItem(cells[c]);
             if (c == 0)
-                item->setForeground(plotColor(false, i));
+                item->setForeground(plotColor(i));
             else
                 item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
             signal_table->setItem(i, c, item);
@@ -2723,22 +2680,17 @@ QColor MainWindow::automaticPlotColor(int series_index) const
 
 QString MainWindow::plotColorKey(bool target, int series_index) const
 {
-    const QString name = target
-                             ? trigger_column_names.value(series_index, QString::number(series_index))
-                             : signal_column_names.value(series_index, QString::number(series_index));
+    const QString name = signal_column_names.value(series_index, QString::number(series_index));
     return QString("%1/%2").arg(target ? "target" : "signal", name);
 }
 
-QColor MainWindow::plotColor(bool target, int series_index) const
+QColor MainWindow::plotColor(int series_index) const
 {
-    const QString key = plotColorKey(target, series_index);
+    const bool target = series_index < static_cast<int>(target_graphs.size());
+    const QString key = plotColorKey(target, target ? series_index : series_index - static_cast<int>(target_graphs.size()));
     if (custom_plot_colors.contains(key))
         return custom_plot_colors.value(key);
-
-    const int signal_count = current_data
-                                 ? static_cast<int>(current_data->signal_values.size())
-                                 : signal_column_names.size();
-    return automaticPlotColor((target ? signal_count : 0) + series_index);
+    return automaticPlotColor(series_index);
 }
 
 void MainWindow::updateTargetPlot()
@@ -2746,26 +2698,19 @@ void MainWindow::updateTargetPlot()
     if (!current_data)
         return;
 
-    while (target_graphs.size() < static_cast<int>(current_data->target_values.size()))
+    for (qsizetype target_index = 0; target_index < target_graphs.size(); ++target_index)
     {
-        const int index = target_graphs.size();
-        const int panel = std::clamp(target_settings.value(index).panel, 0, static_cast<int>(panel_rects.size()) - 1);
+        if (target_graphs[target_index])
+            continue;
+
+        const int panel = std::clamp(signal_settings.value(target_index).panel, 0, static_cast<int>(panel_rects.size()) - 1);
         QCPGraph *graph = plot->addGraph(panel_rects[panel]->axis(QCPAxis::atBottom),
-                                        panel_rects[panel]->axis(QCPAxis::atLeft));
-        target_graphs.append(graph);
+                                         panel_rects[panel]->axis(QCPAxis::atLeft));
+        target_graphs[target_index] = graph;
         graph->addToLegend(panel_legends[panel]);
         panel_legends[panel]->setVisible(true);
-    }
 
-    while (target_graphs.size() > static_cast<int>(current_data->target_values.size()))
-    {
-        QCPGraph *graph = target_graphs.takeLast();
-        plot->removePlottable(graph);
-    }
-
-    for (int target_index = 0; target_index < target_graphs.size(); ++target_index)
-    {
-        const std::vector<int> &target = current_data->target_values[target_index];
+        const std::vector<double> &target = current_data->signal_values[target_index];
         QVector<double> target_x;
         QVector<double> target_y;
         int sample_count = std::min(current_data->raw_idx.size(), target.size());
@@ -2777,30 +2722,24 @@ void MainWindow::updateTargetPlot()
             if (target[i] == 1)
             {
                 target_x.append(current_data->raw_idx[i]);
-                target_y.append(target_height * target_settings.value(target_index).multiplier);
+                target_y.append(target_height * signal_settings.value(target_index).multiplier);
             }
         }
 
-        QCPGraph *graph = target_graphs[target_index];
-        graph->setName(trigger_column_names.value(target_index,
-                                                  QString("Target %1").arg(target_index + 1)));
+        graph->setName(signal_column_names.value(target_index,
+                                                 QString("Target %1").arg(target_index + 1)));
         graph->setData(target_x, target_y);
         graph->setLineStyle(QCPGraph::lsImpulse);
         graph->setScatterStyle(QCPScatterStyle::ssNone);
-        graph->setPen(QPen(plotColor(true, target_index), 1, Qt::DashLine));
+        graph->setPen(QPen(plotColor(target_index), 1, Qt::DashLine));
     }
 
     refreshFalsePositiveMarkerPositions();
 }
 
-bool MainWindow::isTargetGraph(const QCPGraph *graph) const
+bool MainWindow::isTargetGraph(const QCPAbstractPlottable *graph) const
 {
-    for (const QCPGraph *target_graph : target_graphs)
-    {
-        if (target_graph == graph)
-            return true;
-    }
-    return false;
+    return target_graphs.contains(graph);
 }
 
 QString MainWindow::markerTypeName(MarkerType type) const
@@ -3185,25 +3124,61 @@ void MainWindow::handleMousePress(QMouseEvent *event)
 {
     if (event->button() == Qt::RightButton)
     {
-        if (QCPAbstractPlottable *plottable = plottableAtLegend(event->pos()))
+        if (QCPPlottableLegendItem *const item = itemAt(event->pos()))
         {
-            const QString name = plottable->name();
-            QCPPlottableLegendItem *const item = plot->legend->itemWithPlottable(plottable);
+            QCPGraph *const graph = qobject_cast<QCPGraph *>(item->plottable());
+            const QString name = graph->name();
+            const int index = indexOfPlottable(graph);
             QMenu menu(this);
             QAction *const show = menu.addAction(QString("Show \"%1\"").arg(name));
             show->setCheckable(true);
-            show->setChecked(plottable->visible());
+            show->setChecked(graph->visible());
+            QAction* const targetize = menu.addAction(QString("Targetize \"%1\"").arg(name));
+            targetize->setCheckable(true);
+            targetize->setChecked(isTargetGraph(graph));
             QAction *const remove = menu.addAction(QString("Remove \"%1\"").arg(name));
             QAction *const choice = menu.exec(plot->mapToGlobal(event->pos()));
             if (choice == show)
             {
-                plottable->setVisible(!plottable->visible());
-                item->setTextColor(plottable->visible() ? Qt::black : Qt::gray);
+                graph->setVisible(!graph->visible());
+                item->setTextColor(graph->visible() ? Qt::black : Qt::gray);
                 plot->replot(QCustomPlot::rpQueuedReplot);
             }
             else if (choice == remove)
             {
-                removeSignalFromPlot(indexOfPlottable(plottable));
+                removeSignalFromPlot(index);
+            }
+            else if (choice == targetize)
+            {
+                if (targetize->isChecked())
+                {
+                    // Move the signal to the target list
+                    std::rotate(signal_column_names.begin() + target_graphs.size(),
+                                signal_column_names.begin() + index,
+                                signal_column_names.end());
+                    std::rotate(current_data->signal_values.begin() + target_graphs.size(),
+                                current_data->signal_values.begin() + index,
+                                current_data->signal_values.end());
+                    std::rotate(signal_settings.begin() + target_graphs.size(),
+                                signal_settings.begin() + index,
+                                signal_settings.end());
+                    target_graphs.append(graph);
+                }
+                else if (index == target_graphs.indexOf(graph)) // always true but hey
+                {
+                    // Remove the signal from the target list
+                    target_graphs.remove(index);
+                    std::rotate(signal_column_names.begin() + index,
+                                signal_column_names.begin() + target_graphs.size(),
+                                signal_column_names.begin() + target_graphs.size() + 1);
+                    std::rotate(current_data->signal_values.begin() + index,
+                                current_data->signal_values.begin() + target_graphs.size(),
+                                current_data->signal_values.begin() + target_graphs.size() + 1);
+                    std::rotate(signal_settings.begin() + index,
+                                signal_settings.begin() + target_graphs.size(),
+                                signal_settings.begin() + target_graphs.size() + 1);
+                }
+                setupPlot(current_data, true);
             }
             return;
         }
@@ -3228,16 +3203,18 @@ void MainWindow::handleMousePress(QMouseEvent *event)
         return;
     active_panel = clicked_panel;
 
-    legend_drag_signal = indexOfPlottable(plottableAtLegend(event->pos()));
-    if (legend_drag_signal != -1)
-    {
-        legend_drag_start = event->pos();
-        return;
-    }
-
+    // Give cursor dragging precedence over legend dragging
     dragging_cursor = cursorAt(event->pos());
     if (dragging_cursor != -1)
         return;
+
+    legend_drag_signal = -1;
+    if (auto *const item = itemAt(event->pos()))
+    {
+        legend_drag_signal = indexOfPlottable(item->plottable());
+        legend_drag_start = event->pos();
+        return;
+    }
 
     if (current_mode == InteractionMode::BoxZoom)
     {
@@ -3344,6 +3321,13 @@ void MainWindow::handleMouseRelease(QMouseEvent *event)
 {
     if (legend_drag_signal != -1)
     {
+        auto *const item = itemAt(event->pos());
+        if (item && indexOfPlottable(item->plottable()) == legend_drag_signal)
+        {
+            item->plottable()->setVisible(!item->plottable()->visible());
+            item->setTextColor(item->plottable()->visible() ? Qt::black : Qt::gray);
+            plot->replot(QCustomPlot::rpQueuedReplot);
+        }
         legend_drag_signal = -1;
         return;
     }

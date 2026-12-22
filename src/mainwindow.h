@@ -28,6 +28,7 @@ class QCPAxisRect;
 class QCPLegend;
 class QCPMarginGroup;
 class QCPAbstractPlottable;
+class QCPPlottableLegendItem;
 class QStackedWidget;
 class QToolBar;
 class QAction;
@@ -147,7 +148,7 @@ private:
     QWidget *plot_splitter_handle = nullptr;
     int legend_drag_signal = -1;
     QPoint legend_drag_start;
-    QCPAbstractPlottable *plottableAtLegend(QPoint pos) const;
+    QCPPlottableLegendItem *itemAt(QPoint pos) const;
     int indexOfPlottable(QCPAbstractPlottable *plottable) const;
     void moveSignalToPanel(int signal_index, int panel);
     void removeSignalFromPlot(int signal_index);
@@ -170,11 +171,9 @@ private:
     QWidget *plot_page;
     FileTab *table_browser;
     QToolBar *plot_toolbar;
-    QToolBar *annotation_toolbar;
     QAction *plot_action;
     QAction *table_action;
     QList<QAction *> plot_shortcuts;
-    bool annotations_visible = true;
     std::shared_ptr<ParquetData> current_data;
     InteractionMode current_mode = InteractionMode::Normal;
 
@@ -184,17 +183,15 @@ private:
     MarkerType current_marker_type = MarkerType::Generic;
 
     QStack<ZoomState> zoom_history;
-    QList<QCPGraph *> target_graphs;
+    QList<QCPGraph *> target_graphs = {nullptr};
     QString current_file_path;
     QString x_column_name = "raw_idx";
     ColumnNames column_names;
-    QStringList signal_column_names = {"ecg1_raw", "puls_raw"};
-    QStringList trigger_column_names = {"target"};
+    QStringList signal_column_names = {"target", "ecg1_raw", "puls_raw"};
     QMap<QString, QColor> custom_plot_colors;
     QMap<QString, QString> signal_meas_unit;
     QList<PlotPanelSettings> panel_settings = {PlotPanelSettings{}};
     QList<PlotSeriesSettings> signal_settings;
-    QList<PlotSeriesSettings> target_settings;
     QList<QCPAxisRect *> panel_rects;
     QList<QCPLegend *> panel_legends;
     QCPMarginGroup *panel_margin_group = nullptr;
@@ -233,12 +230,12 @@ private:
     QCPAxis *activeYAxis() const;
     void showSelection(QPoint current_pos, bool full_x, bool full_y);
     QColor automaticPlotColor(int series_index) const;
-    QColor plotColor(bool target, int series_index) const;
+    QColor plotColor(int series_index) const;
     QString plotColorKey(bool target, int series_index) const;
     void updateModeButtons();
     void saveZoomState();
     void updateTargetPlot();
-    bool isTargetGraph(const QCPGraph *graph) const;
+    bool isTargetGraph(const QCPAbstractPlottable *graph) const;
     void addMarkerAtCurve(QPoint pixel_pos);
     QString markerLabelText(MarkerType type, double x, double y) const;
     QString markerTypeName(MarkerType type) const;
