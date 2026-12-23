@@ -113,7 +113,7 @@ private slots:
     void setAddFalsePositiveMode();
     void setAddFalseNegativeMode();
     void exportMarkers();
-	void editMetadataParquet();
+    void editMetadataParquet();
     void saveEditedParquet();
     void zoomIn();
     void zoomOut();
@@ -133,6 +133,7 @@ private:
     // Per .browser file: variable name -> assigned signal name.
     QMap<QString, QMap<QString, QString>> browser_assignments;
     void writeBrowserContextScript(QIODevice *socket, const QString &path) const;
+    static const QString browser_token;
     class QTcpServer *browser_server = nullptr;
     class QWebSocketServer *signal_socket_server = nullptr;
     void startSignalSocketServer();
@@ -183,14 +184,14 @@ private:
     MarkerType current_marker_type = MarkerType::Generic;
 
     QStack<ZoomState> zoom_history;
-    QList<QCPGraph *> target_graphs = {nullptr};
+    QList<QCPGraph *> target_graphs;
     QString current_file_path;
     QString x_column_name = "raw_idx";
     ColumnNames column_names;
     QStringList signal_column_names = {"target", "ecg1_raw", "puls_raw"};
     QMap<QString, QColor> custom_plot_colors;
     QMap<QString, QString> signal_meas_unit;
-    QList<PlotPanelSettings> panel_settings = {PlotPanelSettings{}};
+    QList<PlotPanelSettings> panel_settings;
     QList<PlotSeriesSettings> signal_settings;
     QList<QCPAxisRect *> panel_rects;
     QList<QCPLegend *> panel_legends;
@@ -199,7 +200,7 @@ private:
     bool synchronizing_x = false;
 
     QPoint drag_start;
-    QCPItemLine *selection_rect[4];
+    QCPItemLine *selection_rect[4]{};
     bool dragging = false;
     QPoint view_drag_start;
     double view_drag_x_lower = 0.0;

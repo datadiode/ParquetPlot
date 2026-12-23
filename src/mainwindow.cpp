@@ -199,14 +199,12 @@ protected:
 };
 }
 
+// Token sent to the browser which identifies this instance of the application.
+const QString MainWindow::browser_token = QUuid::createUuid().toString(QUuid::Id128);
+
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
 {
-    for (int i = 0; i < 4; ++i)
-    {
-        selection_rect[i] = nullptr;
-    }
-
     setupUI();
     setupToolbar();
     startSignalSocketServer();
@@ -312,7 +310,7 @@ void MainWindow::setupToolbar()
 {
     QToolBar *view_toolbar = addToolBar("Views");
     view_toolbar->setObjectName("viewToolbar");
-	view_toolbar->setIconSize(QSize(16, 16));
+    view_toolbar->setIconSize(QSize(16, 16));
 
     view_toolbar->addAction(QIcon::fromTheme(QIcon::ThemeIcon::DocumentOpen), "Open File", this, &MainWindow::openFile);
 
@@ -1834,6 +1832,7 @@ void MainWindow::serveBrowserFile(QIODevice *socket, const QString &path, const 
 {
     socket->write("HTTP/1.0 200 OK\r\n"
                   "Content-Type: text/html; charset=utf-8\r\n");
+    QTextStream(socket) << "Set-Cookie: token=" << browser_token << "; Path=/; SameSite=Strict; HttpOnly\r\n";
     QSet<int> ports;
     QWidget *ancestor = this;
     do
@@ -1914,9 +1913,21 @@ void MainWindow::startSignalSocketServer()
                 static const srell::regex upgrade(R"re(\r\nUpgrade:\s*websocket\s*\r\n)re", srell::regex::icase);
                 if (upgrade.search(view, matches))
                 {
-                    socket->disconnect(this);
-                    socket->disconnect(socket);
-                    signal_socket_server->handleConnection(socket);
+                    static const srell::regex token("^Cookie:.*\\btoken=" + browser_token.toStdString() + "\\b.*$",
+                                                    srell::regex::icase | srell::regex::multiline);
+                    if (token.search(view, matches))
+                    {
+                        socket->disconnect(this);
+                        socket->disconnect(socket);
+                        signal_socket_server->handleConnection(socket);
+                    }
+                    else
+                    {
+                        socket->write("HTTP/1.1 403 Forbidden\r\n"
+                                      "Content-Type: text/plain\r\n"
+                                      "Content-Length: 9\r\n\r\nForbidden");
+                        socket->disconnectFromHost();
+                    }
                     return;
                 }
                 socket->skip(bytesAvailable);
@@ -1935,8 +1946,8 @@ void MainWindow::startSignalSocketServer()
                     file.open(QIODevice::ReadOnly);
                     QByteArray blob = file.readAll();
                     blob.prepend("HTTP/1.1 200 OK\r\n"
-                                    "Content-Type: image/svg+xml\r\n"
-                                    "Content-Length: " + QByteArray::number(blob.size()) + "\r\n\r\n");
+                                 "Content-Type: image/svg+xml\r\n"
+                                 "Content-Length: " + QByteArray::number(blob.size()) + "\r\n\r\n");
                     socket->write(blob);
                 }
                 else if (browser_files.contains(path))
@@ -1945,10 +1956,9 @@ void MainWindow::startSignalSocketServer()
                 }
                 else
                 {
-                    QByteArray blob = "HTTP/1.1 404 Not Found\r\n"
-                                        "Content-Type: text/plain\r\n"
-                                        "Content-Length: 9\r\n\r\nNot Found";
-                    socket->write(blob);
+                    socket->write("HTTP/1.1 404 Not Found\r\n"
+                                  "Content-Type: text/plain\r\n"
+                                  "Content-Length: 9\r\n\r\nNot Found");
                 }
                 socket->disconnectFromHost();
             });
@@ -2210,7 +2220,7 @@ void MainWindow::addSignalsToPlot(const QStringList &names, int panel)
     QStringList new_signals = signal_column_names;
     const qsizetype previous_signal_count = signal_column_names.size();
     QList<PlotSeriesSettings> new_settings = signal_settings;
-	new_settings.resize(new_signals.size());
+    new_settings.resize(new_signals.size());
     for (const QString &name : names)
     {
         if (new_signals.contains(name))
