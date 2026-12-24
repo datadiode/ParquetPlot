@@ -73,6 +73,8 @@ const char *const kLegendMimeType = "application/x-parquetplot-legend-signal";
 // Tree item roles identifying .browser file nodes (root) and their y variables (children).
 constexpr int kBrowserFileRole = Qt::UserRole + 1;
 constexpr int kBrowserVariableRole = Qt::UserRole + 2;
+// Tree item role identifying .formula file nodes (root).
+constexpr int kFormulaFileRole = Qt::UserRole + 3;
 }
 
 // Tree whose drag payload is the newline-separated list of full column names
@@ -1648,8 +1650,14 @@ void MainWindow::openDroppedFormulaFile(const QString& path)
         QMessageBox::critical(this, "Load Formula module", error_message);
         return;
     }
+
+    for (int i = signal_tree->topLevelItemCount(); i--; )
+        if (signal_tree->topLevelItem(i)->data(0, kFormulaFileRole).toString() == path)
+            delete signal_tree->takeTopLevelItem(i);
+
     auto *const root = new QTreeWidgetItem(signal_tree);
     root->setText(0, path);
+    root->setData(0, kFormulaFileRole, path);
     QJSValueIterator it(value);
     while (it.next())
     {
@@ -1666,6 +1674,7 @@ void MainWindow::openDroppedFormulaFile(const QString& path)
             item->setFlags(item->flags() | Qt::ItemNeverHasChildren);
         }
     }
+    root->setExpanded(true);
 }
 
 namespace
@@ -1750,9 +1759,10 @@ void MainWindow::openDroppedBrowserFile(const QString &path)
     browser_files.insert(path, content);
     browser_assignments.remove(path);
 
-    for (int i = signal_tree->topLevelItemCount() - 1; i >= 0; --i)
+    for (int i = signal_tree->topLevelItemCount(); i--; )
         if (signal_tree->topLevelItem(i)->data(0, kBrowserFileRole).toString() == path)
             delete signal_tree->takeTopLevelItem(i);
+
     auto *const root = new QTreeWidgetItem(signal_tree);
     root->setText(0, path);
     root->setData(0, kBrowserFileRole, path);

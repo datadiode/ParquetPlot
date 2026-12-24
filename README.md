@@ -4,6 +4,14 @@ Fork of https://github.com/selimct/ParquetPlot adapted to specific requirements.
 The original `README.md` as reproduced below does not generally apply to this fork.  
 For the time being, this fork releases just Windows installers.
 
+### Browser script demo
+
+<img width="1600" height="900" alt="Browser script demo" src="https://github.com/user-attachments/assets/0d0cc6d5-2133-48ac-be67-ed2af7f53397" />
+
+### Formula script demo
+
+<img width="1600" height="900" alt="formula_script_demo" src="https://github.com/user-attachments/assets/ae529315-3463-4656-960c-8c91e6f99867" />
+
 ---
 
 # ParquetPlot
