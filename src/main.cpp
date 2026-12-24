@@ -245,6 +245,35 @@ void Main::about()
     msgbox.exec();
 }
 
+#ifdef WIN32
+
+#include <QDesktopServices>
+#include <QProcess>
+#include <QUrl>
+#include <windows.h>
+#include <shlwapi.h>
+
+void Main::initBrowser()
+{
+    WCHAR wchPath[MAX_PATH];
+    DWORD cchPath = MAX_PATH;
+    if (SUCCEEDED(AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, L"IridiumHTML", NULL, wchPath, &cchPath)))
+    {
+        PathQuoteSpacesW(wchPath);
+        browser = QString::fromWCharArray(wchPath);
+        QDesktopServices::setUrlHandler("http", this, "openBrowser");
+    }
+}
+
+void Main::openBrowser(const QUrl &url)
+{
+    QStringList args;
+    args << url.toString();
+    QProcess::startDetached(browser, args);
+}
+
+#endif
+
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
@@ -261,6 +290,9 @@ int main(int argc, char *argv[])
     parser.process(app);
 
     Main window;
+#ifdef _WIN32
+    window.initBrowser();
+#endif
     window.show();
 
     // Start with 4 windows.

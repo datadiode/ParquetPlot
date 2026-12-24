@@ -8,10 +8,12 @@
 #include <QStringList>
 #include <QVector>
 #include "FilterCondition.h"
-#include "String.hpp"
-
 #include <cstdint>
 #include <memory>
+
+#pragma warning(disable: 4267)
+#include "String.hpp"
+#pragma warning(default: 4267)
 
 namespace arrow
 {

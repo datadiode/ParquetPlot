@@ -39,4 +39,13 @@ private:
     QMenu *helpMenu;
     QAction *aboutAct;
     QAction *aboutQtAct;
+
+#ifdef WIN32
+private:
+    QString browser;
+public:
+	void initBrowser();
+public slots:
+    void openBrowser(const QUrl& url);
+#endif
 };

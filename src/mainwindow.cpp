@@ -2478,7 +2478,7 @@ void MainWindow::setupPlot(const std::shared_ptr<ParquetData> &data, bool preser
     }
     if (!preserve_view || data->signal_values.empty())
         cursors_valid = false;
-    if (!cursors_valid && data->signal_values.size() > target_graphs.size() && !data->raw_idx.empty())
+    if (!cursors_valid && data->signal_values.size() > static_cast<size_t>(target_graphs.size()) && !data->raw_idx.empty())
     {
         if (const size_t count = std::min(data->raw_idx.size(), data->signal_values.front().size()))
         {
@@ -2723,11 +2723,11 @@ void MainWindow::updateTargetPlot()
         const std::vector<double> &target = current_data->signal_values[target_index];
         QVector<double> target_x;
         QVector<double> target_y;
-        int sample_count = std::min(current_data->raw_idx.size(), target.size());
+        size_t sample_count = std::min(current_data->raw_idx.size(), target.size());
         target_x.reserve(sample_count);
         target_y.reserve(sample_count);
 
-        for (int i = 0; i < sample_count; ++i)
+        for (size_t i = 0; i < sample_count; ++i)
         {
             if (target[i] == 1)
             {
