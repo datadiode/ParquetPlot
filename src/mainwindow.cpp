@@ -4,6 +4,7 @@
 #include "mainwindow.h"
 #include "qcustomplot.h"
 #include "table/FileTab.h"
+#include "table/Escapable.h"
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
@@ -247,7 +248,7 @@ void MainWindow::setupUI()
     plot_scroll->setFrameShape(QFrame::NoFrame);
     plot_scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     plot_scroll->setWidget(plot);
-    signal_table = new QTableWidget(0, 9, central);
+    signal_table = new Escapable<QTableWidget>(0, 9, central);
     signal_table->setObjectName("signalTable");
     signal_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     signal_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
@@ -255,8 +256,8 @@ void MainWindow::setupUI()
     signal_table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     signal_table->setHorizontalHeaderLabels({"Name", "Key 1", "Value 1", "Key 2", "Value 2",
                                              "Key Diff", "Value Diff", "Min Value", "Max Value"});
+    signal_table->setSelectionMode(QAbstractItemView::NoSelection);
     signal_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    signal_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     signal_table->verticalHeader()->setVisible(false);
     signal_table->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     signal_table->setStyleSheet("QTableWidget { border: none; }");
@@ -544,66 +545,6 @@ public:
     }
 };
 
-// Modified from https://stackoverflow.com/a/78987444
-// Posted by CPPUIX, modified by community. See post 'Timeline' for change history
-// Retrieved 2026-12-20, License - CC BY-SA 4.0
-// This reworked version of the suggested solution creates the least quirky TAB
-// behavior I managed to achieve. It involves an extra TAB keystroke which closes
-// the persistent editor before it allows the focus to move to the next widget.
-class TableWidget : public QTableWidget
-{
-public:
-    using QTableWidget::QTableWidget;
-
-protected:
-    QModelIndex moveCursor(CursorAction cursorAction, Qt::KeyboardModifiers modifiers) override
-    {
-        struct ParentWidget : public QWidget
-        {
-            using QWidget::focusNextChild;
-            using QWidget::focusPreviousChild;
-        };
-        QModelIndex current = currentIndex();
-        ParentWidget *const parent = static_cast<ParentWidget *>(parentWidget());
-        if (cursorAction == MoveNext && current.row() == rowCount() - 1 && current.column() == columnCount() - 1)
-        {
-            if (isPersistentEditorOpen(item(current.row(), current.column())))
-                parent->focusNextChild();
-        }
-        else if (cursorAction == MovePrevious && current.row() == 0 && current.column() == 0)
-        {
-            if (isPersistentEditorOpen(item(current.row(), current.column())))
-                parent->focusPreviousChild();
-        }
-        else
-        {
-            current = QTableWidget::moveCursor(cursorAction, modifiers);
-        }
-        return current;
-    }
-    void focusInEvent(QFocusEvent *event) override
-    {
-        QTableWidget::focusInEvent(event);
-        QTableWidgetItem *current = nullptr;
-        switch (event->reason())
-        {
-        case Qt::TabFocusReason:
-            current = item(0, 0);
-            break;
-        case Qt::BacktabFocusReason:
-            current = item(rowCount() - 1, columnCount() - 1);
-            break;
-        default:
-            break;
-        }
-        if (current)
-        {
-            setCurrentItem(current);
-            editItem(current);
-        }
-    }
-};
-
 class MetadataDialog : public QDialog
 {
 public:
@@ -612,7 +553,7 @@ public:
         , column_names(column_names)
     {
         resize(1380, 780);
-        tableWidget = new TableWidget(this);
+        tableWidget = new Escapable<QTableWidget>(this);
         tableWidget->setColumnCount(2);
         tableWidget->setHorizontalHeaderLabels(QStringList() << "Key" << "Value");
         tableWidget->setColumnWidth(0, 800);

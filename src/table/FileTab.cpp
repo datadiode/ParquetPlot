@@ -21,6 +21,7 @@
 #include <QTableView>
 #include <QToolBar>
 #include <QVBoxLayout>
+#include "Escapable.h"
 
 #include <algorithm>
 
@@ -204,7 +205,7 @@ FileTab::FileTab(QWidget *parent)
     root->addWidget(filterBuilder_);
 
     model_ = new ParquetTableModel(this);
-    table_ = new QTableView(this);
+    table_ = new Escapable<QTableView>(this);
     table_->setObjectName("parquetTable");
     table_->setModel(model_);
     table_->setAlternatingRowColors(true);
