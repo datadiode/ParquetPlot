@@ -69,13 +69,16 @@
 
 namespace
 {
-const char *const kSignalMimeType = "application/x-parquetplot-signals";
-const char *const kLegendMimeType = "application/x-parquetplot-legend-signal";
+const char kSignalMimeType[] = "application/x-parquetplot-signals";
+const char kLegendMimeType[] = "application/x-parquetplot-legend-signal";
 // Tree item roles identifying .browser file nodes (root) and their y variables (children).
 constexpr int kBrowserFileRole = Qt::UserRole + 1;
 constexpr int kBrowserVariableRole = Qt::UserRole + 2;
 // Tree item role identifying .formula file nodes (root).
 constexpr int kFormulaFileRole = Qt::UserRole + 3;
+// HTTP error responses.
+const char http403[] = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 9\r\n\r\nForbidden";
+const char http404[] = "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: 9\r\n\r\nNot Found";
 }
 
 // Tree whose drag payload is the newline-separated list of full column names
@@ -204,6 +207,13 @@ protected:
 
 // Token sent to the browser which identifies this instance of the application.
 const QString MainWindow::browser_token = QUuid::createUuid().toString(QUuid::Id128);
+bool MainWindow::exclusive_user_agent = false;
+
+const QString &MainWindow::exclusiveUserAgent()
+{
+    exclusive_user_agent = true;
+    return browser_token;
+}
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -1861,24 +1871,31 @@ void MainWindow::startSignalSocketServer()
                     return;
                 srell::regex::contiguous_container_view view(request.constData(), request.size());
                 srell::match_results<const char *> matches;
+                if (exclusive_user_agent)
+                {
+                    static const srell::regex token("^User-agent:.*\\b" + browser_token.toStdString() + "\\b.*$",
+                                                    srell::regex::icase | srell::regex::multiline);
+                    if (!token.search(view, matches))
+                    {
+                        socket->write(http403);
+                        socket->disconnectFromHost();
+                        return;
+                    }
+                }
                 static const srell::regex upgrade(R"re(\r\nUpgrade:\s*websocket\s*\r\n)re", srell::regex::icase);
                 if (upgrade.search(view, matches))
                 {
                     static const srell::regex token("^Cookie:.*\\btoken=" + browser_token.toStdString() + "\\b.*$",
                                                     srell::regex::icase | srell::regex::multiline);
-                    if (token.search(view, matches))
+                    if (!token.search(view, matches))
                     {
-                        socket->disconnect(this);
-                        socket->disconnect(socket);
-                        signal_socket_server->handleConnection(socket);
-                    }
-                    else
-                    {
-                        socket->write("HTTP/1.1 403 Forbidden\r\n"
-                                      "Content-Type: text/plain\r\n"
-                                      "Content-Length: 9\r\n\r\nForbidden");
+                        socket->write(http403);
                         socket->disconnectFromHost();
+                        return;
                     }
+                    socket->disconnect(this);
+                    socket->disconnect(socket);
+                    signal_socket_server->handleConnection(socket);
                     return;
                 }
                 socket->skip(bytesAvailable);
@@ -1907,9 +1924,7 @@ void MainWindow::startSignalSocketServer()
                 }
                 else
                 {
-                    socket->write("HTTP/1.1 404 Not Found\r\n"
-                                  "Content-Type: text/plain\r\n"
-                                  "Content-Length: 9\r\n\r\nNot Found");
+                    socket->write(http404);
                 }
                 socket->disconnectFromHost();
             });

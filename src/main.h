@@ -23,6 +23,7 @@ private:
     void openDemo();
     void createActions();
     void about();
+    void aboutReuseTabs();
 
     QMdiArea *const mdiArea;
     QMenu *windowMenu;
@@ -37,8 +38,6 @@ private:
     QMenu *toolsMenu;
     QMenu *demoMenu;
     QMenu *helpMenu;
-    QAction *aboutAct;
-    QAction *aboutQtAct;
 
 #ifdef WIN32
 private:

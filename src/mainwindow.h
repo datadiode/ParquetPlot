@@ -98,6 +98,7 @@ public:
     MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
     void openParquetFile(const QString &filename);
+    static const QString &exclusiveUserAgent();
 
 protected:
     bool eventFilter(QObject *obj, QEvent *event) override;
@@ -135,6 +136,7 @@ private:
     QMap<QString, QMap<QString, QString>> browser_assignments;
     void writeBrowserContextScript(QIODevice *socket, const QString &path) const;
     static const QString browser_token;
+    static bool exclusive_user_agent;
     class QTcpServer *browser_server = nullptr;
     class QWebSocketServer *signal_socket_server = nullptr;
     void startSignalSocketServer();

@@ -34,6 +34,9 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QDesktopServices>
+#include <QStandardPaths>
+#include <QUrl>
 #include <QFileInfo>
 #include <QTimer>
 #include <QMdiArea>
@@ -225,11 +228,11 @@ void Main::createActions()
 
     helpMenu = menuBar()->addMenu(tr("&Help"));
 
-    aboutAct = helpMenu->addAction(tr("&About"), this, &Main::about);
-    aboutAct->setStatusTip(tr("Show the application's About box"));
+    helpMenu->addAction(tr("&About"), this, &Main::about)
+            ->setStatusTip(tr("Show the application's About box"));
 
-    aboutQtAct = helpMenu->addAction(tr("About &Qt"), qApp, &QApplication::aboutQt);
-    aboutQtAct->setStatusTip(tr("Show the Qt library's About box"));
+    helpMenu->addAction(tr("About &Qt"), qApp, &QApplication::aboutQt)
+            ->setStatusTip(tr("Show the Qt library's About box"));
 }
 
 void Main::about()
@@ -245,11 +248,14 @@ void Main::about()
     msgbox.exec();
 }
 
+void Main::aboutReuseTabs()
+{
+    QDesktopServices::openUrl(QUrl("https://chromewebstore.google.com/detail/reuse-tabs/ngceabjgohmacmacdnejfcdnainlhafi"));
+}
+
 #ifdef WIN32
 
-#include <QDesktopServices>
 #include <QProcess>
-#include <QUrl>
 #include <windows.h>
 #include <shlwapi.h>
 
@@ -262,14 +268,18 @@ void Main::initBrowser()
         PathQuoteSpacesW(wchPath);
         browser = QString::fromWCharArray(wchPath);
         QDesktopServices::setUrlHandler("http", this, "openBrowser");
+        QDesktopServices::setUrlHandler("https", this, "openBrowser");
+        helpMenu->addAction(tr("About &Reuse Tabs"), this, &Main::aboutReuseTabs)
+                ->setStatusTip(tr("Visit the Reuse Tabs browser extension page in Chrome Web Store"));
     }
 }
 
 void Main::openBrowser(const QUrl &url)
 {
-    QStringList args;
-    args << url.toString();
-    QProcess::startDetached(browser, args);
+    QString userDataDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/Iridium";
+    QProcess::startDetached(browser, { url.toString(), "--no-default-browser-check",
+                            QLatin1String("--user-agent=%1").arg(MainWindow::exclusiveUserAgent()),
+                            QLatin1String("--user-data-dir=%1").arg(QDir::toNativeSeparators(userDataDir)) });
 }
 
 #endif
