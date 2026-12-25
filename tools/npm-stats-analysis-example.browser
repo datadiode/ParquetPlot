@@ -1,0 +1,33 @@
+<script>
+var times = ["x"];
+var values = ["y"];
+</script>
+
+<script src="https://unpkg.com/stats-analysis@2.0.0/dist/stats.js"></script>
+
+<script>
+window.onload = function()
+{
+    document.getElementById("stddev").innerText = stats.stdev(values).toFixed(2);
+    document.getElementById("mean").innerText = stats.mean(values).toFixed(2);
+    document.getElementById("median").innerText = stats.median(values);
+    document.getElementById("MAD").innerText = stats.MAD(values);
+    document.getElementById("indexOfOutliers").innerText = stats.indexOfOutliers(values);
+}
+</script>
+
+<style>
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid #ccc; padding: 3px 8px; text-align: left; white-space: preserve nowrap; }
+</style>
+
+<title>Statistics &amp; Data Analysis example</title>
+<h3>Example of using the <a href=https://www.npmjs.com/package/stats-analysis>Statistics and Data Analysis</a> ES6 module</h3>
+
+<table>
+<tr><th>Standard Deviation</th><td id='stddev'></td></tr>
+<tr><th>Mean</th><td id='mean'></td></tr>
+<tr><th>Median</th><td id='median'></td></tr>
+<tr><th>Median Absolute Deviation</th><td id='MAD'></td></tr>
+<tr><th>Indexes of Outliers</th><td id='indexOfOutliers'></td></tr>
+</table>
