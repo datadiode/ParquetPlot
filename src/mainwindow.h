@@ -21,6 +21,7 @@ class QLabel;
 class QPushButton;
 class QCPGraph;
 class QCPItemLine;
+class QCPItemRect;
 class QCPItemText;
 class QCPItemTracer;
 class QCPAxis;
@@ -191,7 +192,7 @@ private:
     QStringList signal_column_names = {"target", "ecg1_raw", "puls_raw"};
     QMap<QString, QColor> custom_plot_colors;
     QMap<QString, QString> signal_meas_unit;
-    QList<PlotPanelSettings> panel_settings;
+    QList<PlotPanelSettings> panel_settings = {PlotPanelSettings{}};
     QList<PlotSeriesSettings> signal_settings;
     QList<QCPAxisRect *> panel_rects;
     QList<QCPLegend *> panel_legends;
@@ -200,7 +201,7 @@ private:
     bool synchronizing_x = false;
 
     QPoint drag_start;
-    QCPItemLine *selection_rect[4]{};
+    QCPItemRect *selection_rect = nullptr;
     bool dragging = false;
     QPoint view_drag_start;
     double view_drag_x_lower = 0.0;

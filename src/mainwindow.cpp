@@ -2312,10 +2312,12 @@ void MainWindow::setupPanels()
 
 void MainWindow::fitPanelRanges()
 {
+    double lower = 0;
+    double upper = 5;
     if (current_data)
     {
-        double lower = std::numeric_limits<double>::infinity();
-        double upper = -std::numeric_limits<double>::infinity();
+        lower = std::numeric_limits<double>::infinity();
+        upper = -std::numeric_limits<double>::infinity();
         for (double x : current_data->raw_idx)
         {
             if (std::isfinite(x))
@@ -2330,9 +2332,9 @@ void MainWindow::fitPanelRanges()
             lower -= padding;
             upper += padding;
         }
-        if (QCPRange::validRange(lower, upper))
-            synchronizeXRange(lower, upper);
     }
+    if (QCPRange::validRange(lower, upper))
+        synchronizeXRange(lower, upper);
     for (int i = 0; i < panel_rects.size(); ++i)
     {
         for (QCPAxis *axis : panel_rects[i]->axes())
@@ -3312,65 +3314,44 @@ void MainWindow::handleMouseRelease(QMouseEvent *event)
     const QPoint end(std::clamp(event->pos().x(), bounds.left(), bounds.right()),
                      std::clamp(event->pos().y(), bounds.top(), bounds.bottom()));
     QCPAxis *y_axis = activeYAxis();
+    const double x1 = plot->xAxis->pixelToCoord(drag_start.x());
+    const double y1 = y_axis->pixelToCoord(drag_start.y());
+    const double x2 = plot->xAxis->pixelToCoord(end.x());
+    const double y2 = y_axis->pixelToCoord(end.y());
+    clearSelectionRect();
+    saveZoomState();
     if (current_mode == InteractionMode::BoxZoom)
     {
-        clearSelectionRect();
-
-        double x1 = plot->xAxis->pixelToCoord(drag_start.x());
-        double y1 = y_axis->pixelToCoord(drag_start.y());
-        double x2 = plot->xAxis->pixelToCoord(end.x());
-        double y2 = y_axis->pixelToCoord(end.y());
-
         if (std::abs(end.x() - drag_start.x()) > 3 && std::abs(end.y() - drag_start.y()) > 3)
         {
-            saveZoomState();
             plot->xAxis->setRange(std::min(x1, x2), std::max(x1, x2));
             y_axis->setRange(std::min(y1, y2), std::max(y1, y2));
-            updateMarkerLabelPositions();
-            plot->replot();
         }
     }
     else if (current_mode == InteractionMode::xZoom)
     {
-        clearSelectionRect();
-
-        double x1 = plot->xAxis->pixelToCoord(drag_start.x());
-        double x2 = plot->xAxis->pixelToCoord(end.x());
-
         if (std::abs(end.x() - drag_start.x()) > 3 && std::abs(x2 - x1) > 0.0)
         {
-            saveZoomState();
             plot->xAxis->setRange(std::min(x1, x2), std::max(x1, x2));
-            updateMarkerLabelPositions();
-            plot->replot();
         }
     }
     else if (current_mode == InteractionMode::yZoom)
     {
-        clearSelectionRect();
-
-        double y1 = y_axis->pixelToCoord(drag_start.y());
-        double y2 = y_axis->pixelToCoord(end.y());
-
         if (std::abs(end.y() - drag_start.y()) > 3 && std::abs(y2 - y1) > 0.0)
         {
-            saveZoomState();
             y_axis->setRange(std::min(y1, y2), std::max(y1, y2));
-            updateMarkerLabelPositions();
-            plot->replot();
         }
     }
+    updateMarkerLabelPositions();
+    plot->replot();
 }
 
 void MainWindow::clearSelectionRect()
 {
-    for (int i = 0; i < 4; ++i)
+    if (selection_rect)
     {
-        if (selection_rect[i])
-        {
-            plot->removeItem(selection_rect[i]);
-            selection_rect[i] = nullptr;
-        }
+        plot->removeItem(selection_rect);
+        selection_rect = nullptr;
     }
 }
 
@@ -3384,17 +3365,13 @@ void MainWindow::showSelection(QPoint current_pos, bool full_x, bool full_y)
     const int x2 = full_x ? bounds.right() : std::clamp(current_pos.x(), bounds.left(), bounds.right());
     const int y1 = full_y ? bounds.top() : drag_start.y();
     const int y2 = full_y ? bounds.bottom() : std::clamp(current_pos.y(), bounds.top(), bounds.bottom());
-    const QPoint corners[] = {QPoint(x1, y1), QPoint(x2, y1), QPoint(x2, y2), QPoint(x1, y2)};
-    for (int i = 0; i < 4; ++i)
-    {
-        selection_rect[i] = new QCPItemLine(plot);
-        selection_rect[i]->setClipAxisRect(active_panel);
-        selection_rect[i]->start->setType(QCPItemPosition::ptAbsolute);
-        selection_rect[i]->end->setType(QCPItemPosition::ptAbsolute);
-        selection_rect[i]->start->setCoords(corners[i]);
-        selection_rect[i]->end->setCoords(corners[(i + 1) % 4]);
-        selection_rect[i]->setPen(QPen(Qt::gray, 1, Qt::DashLine));
-    }
+    selection_rect = new QCPItemRect(plot);
+    selection_rect->setPen(QPen(Qt::gray, 1, Qt::DashLine));
+    selection_rect->setClipAxisRect(active_panel);
+    selection_rect->topLeft->setType(QCPItemPosition::ptAbsolute);
+    selection_rect->topLeft->setCoords(QPoint(x1, y1));
+    selection_rect->bottomRight->setType(QCPItemPosition::ptAbsolute);
+    selection_rect->bottomRight->setCoords(QPoint(x2, y2));
     plot->replot();
 }
 
