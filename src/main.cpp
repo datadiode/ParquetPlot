@@ -45,6 +45,9 @@
 #include <QDir>
 #include <QMessageBox>
 #include <QSettings>
+#include <QDataStream>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include "main.h"
 #include "mainwindow.h"
 
@@ -126,7 +129,7 @@ void Main::updateToolsMenu()
         {
             toolsMenu->addAction(fileName, this, &Main::openTool);
         }
-	}
+    }
 }
 
 void Main::updateDemoMenu()
@@ -248,11 +251,6 @@ void Main::about()
     msgbox.exec();
 }
 
-void Main::aboutReuseTabs()
-{
-    QDesktopServices::openUrl(QUrl("https://chromewebstore.google.com/detail/reuse-tabs/ngceabjgohmacmacdnejfcdnainlhafi"));
-}
-
 #ifdef WIN32
 
 #include <QProcess>
@@ -269,17 +267,17 @@ void Main::initBrowser()
         browser = QString::fromWCharArray(wchPath);
         QDesktopServices::setUrlHandler("http", this, "openBrowser");
         QDesktopServices::setUrlHandler("https", this, "openBrowser");
-        helpMenu->addAction(tr("About &Reuse Tabs"), this, &Main::aboutReuseTabs)
-                ->setStatusTip(tr("Visit the Reuse Tabs browser extension page in Chrome Web Store"));
     }
 }
 
 void Main::openBrowser(const QUrl &url)
 {
     QString userDataDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/Iridium";
+    QString applicationDir = QCoreApplication::applicationDirPath();
     QProcess::startDetached(browser, { url.toString(), "--no-default-browser-check",
                             QLatin1String("--user-agent=%1").arg(MainWindow::exclusiveUserAgent()),
-                            QLatin1String("--user-data-dir=%1").arg(QDir::toNativeSeparators(userDataDir)) });
+                            QLatin1String("--user-data-dir=%1").arg(QDir::toNativeSeparators(userDataDir)),
+                            QLatin1String("--load-extension=%1").arg(QDir::toNativeSeparators(applicationDir + "/unique_tabs")) });
 }
 
 #endif
@@ -299,25 +297,73 @@ int main(int argc, char *argv[])
     parser.addPositionalArgument("files", "Parquet files to open", "[files...]");
     parser.process(app);
 
+    static constexpr QLatin1String single_instance_key("c740730b985e41a384e1ebc4eab37296");
+
+    // Try talking to an already-running instance
+    QLocalSocket socket;
+    socket.connectToServer(single_instance_key);
+    if (socket.waitForConnected(200))
+    {
+        QByteArray byteArray;
+        QDataStream out(&byteArray, QIODevice::WriteOnly);
+        out << QDir::currentPath() << parser.positionalArguments();
+        socket.write(byteArray);
+        socket.waitForBytesWritten(200);
+        return 0;
+    }
+
     Main window;
+
+    // Start a local server to listen for future instances
+    QLocalServer server;
+    server.listen(single_instance_key);
+
+    QObject::connect(&server, &QLocalServer::newConnection, [&server, &window]()
+    {
+        if (QLocalSocket *client = server.nextPendingConnection())
+        {
+            client->waitForReadyRead();
+            QByteArray byteArray = client->readAll();
+            QString dir;
+            QStringList filenames;
+            QDataStream in(&byteArray, QIODevice::ReadOnly);
+            in >> dir >> filenames;
+            client->deleteLater();
+            QDir::setCurrent(dir);
+            for (const QString &filename : filenames)
+            {
+                MainWindow *child = window.createWindow();
+                child->openParquetFile(filename);
+            }
+        }
+    });
+
 #ifdef _WIN32
     window.initBrowser();
 #endif
     window.show();
 
-    // Start with 4 windows.
-    MainWindow *child = nullptr;
-    for (int i = 0; i < 4; ++i)
-        child = window.createWindow();
-
-    child->setWindowState(Qt::WindowActive | Qt::WindowMaximized);
-
     const QStringList filenames = parser.positionalArguments();
-    if (!filenames.isEmpty())
+    if (filenames.isEmpty())
     {
-        const QString filename = QFileInfo(filenames.first()).absoluteFilePath();
-        QTimer::singleShot(0, &window, [&window, filename, child]()
-                           { child->openParquetFile(filename); });
+        // Start with 4 windows.
+        MainWindow *child = nullptr;
+        for (int i = 0; i < 4; ++i)
+            child = window.createWindow();
+        child->setWindowState(Qt::WindowActive | Qt::WindowMaximized);
+    }
+    else
+    {
+        QTimer::singleShot(0, &window, [&window, filenames]()
+        {
+            MainWindow *child = nullptr;
+            for (const QString &filename : filenames)
+            {
+                child = window.createWindow();
+                child->openParquetFile(filename);
+            }
+            child->setWindowState(Qt::WindowActive | Qt::WindowMaximized);
+        });
     }
 
     return app.exec();

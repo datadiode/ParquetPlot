@@ -28,6 +28,13 @@ include(cmake/CPM.cmake)
 include(cmake/GitVersionDetect.cmake)
 
 CPMAddPackage(
+    NAME unique_tabs
+    URL https://github.com/joeyAghion/unique_tabs/archive/90c3722d8af4facc841257896a5c4aab61466ff2.zip
+    URL_HASH SHA256=31e393cef5b94abfe3579527e66388109f4c05a61c04c45c3f0983ec66c6185a
+    DOWNLOAD_ONLY YES
+)
+
+CPMAddPackage(
     NAME ApacheArrow
     URL https://github.com/apache/arrow/archive/refs/tags/apache-arrow-26.0.1.tar.gz
     URL_HASH SHA256=1fee09a4b032cd814ad8ce27365499a42d4fd78ab64870045453b3dd0343e64a
@@ -149,7 +156,12 @@ if(WIN32)
                 "${CMAKE_BINARY_DIR}/$<CONFIG>/bin/demo"
         COMMAND ${CMAKE_COMMAND} -E copy_directory
                 "${CMAKE_SOURCE_DIR}/demo"
-                "${CMAKE_BINARY_DIR}/$<CONFIG>/bin/demo")
+                "${CMAKE_BINARY_DIR}/$<CONFIG>/bin/demo"
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+                "${CMAKE_BINARY_DIR}/$<CONFIG>/bin/unique_tabs"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CPM_PACKAGE_unique_tabs_SOURCE_DIR}"
+                "${CMAKE_BINARY_DIR}/$<CONFIG>/bin/unique_tabs")
 endif()
 
 target_link_libraries(${PROJECT_NAME} PRIVATE

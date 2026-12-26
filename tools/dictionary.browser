@@ -6,14 +6,25 @@ table { border-collapse: collapse; }
 th, td { border: 1px solid #ccc; padding: 3px 8px; text-align: left; }
 th { background: #f0f0f0; cursor: pointer; position: sticky; top: 0; }
 td.num { text-align: right; }
+td.clickme { cursor: pointer; }
 tr.plotted td { font-weight: bold; }
 </style>
+
+<script src="https://unpkg.com/stats-analysis@2.0.0/dist/stats.js"></script>
 
 <div id="settings"></div>
 <div><label>Filter <input id="filter" placeholder="regular expression" style="width:20em"></label></div>
 <div id="info">Requesting signal list from ParquetPlot...</div>
 <table id="table">
-<thead><tr><th data-key="index">#</th><th data-key="group">Group</th><th data-key="signal">Signal</th><th data-key="unit">Unit</th><th data-key="plotted">Plotted</th></tr></thead>
+<thead><tr>
+<th data-key="index">#</th>
+<th data-key="group">Group</th>
+<th data-key="signal">Signal</th>
+<th data-key="unit">Unit</th>
+<th data-key="plotted">Plotted</th>
+<th onclick='outliers()'>Outliers</th><th>Min</th><th>Max</th>
+<th onclick='outliers(true)'>Differential Outliers</th><th>Min</th><th>Max</th>
+</tr></thead>
 <tbody></tbody>
 </table>
 
@@ -28,6 +39,42 @@ function escapeHtml(text)
     {
         return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c];
     });
+}
+
+function outliers(differential)
+{
+    var cell = window.event.target;
+    var row = cell.closest("tr");
+    var rows = row.closest("table").rows;
+    var rowIndex = row.rowIndex;
+    var cellIndex = cell.cellIndex;
+    var i = cell.tagName == "TD" ? rowIndex : 1;
+    var j = cell.tagName == "TD" ? rowIndex : rows.length - 1;
+    var next = function()
+    {
+        if (i <= j)
+        {
+            cell = rows[i++].cells[cellIndex];
+            row = cell.closest("tr");
+            var name = [row.cells[1].innerText, row.cells[2].innerText].filter(Boolean).join('|');
+            PP.getSignal(name, "Float64Array").then(function(array) {
+                if (differential)
+                {
+                    var prev = array[0];
+                    for (var k = 0; k < array.length; ++k)
+                    {
+                        var next = array[k];
+                        array[k] -= prev;
+                        prev = next;
+                    }
+                }
+                cell.innerHTML = stats.indexOfOutliers(array).length;
+                cell.nextSibling.innerHTML = Math.min.apply(null, array).toPrecision(6);
+                cell.nextSibling.nextSibling.innerHTML = Math.max.apply(null, array).toPrecision(6);
+            }).then(next);
+        }
+    }
+    next();
 }
 
 function render()
@@ -47,7 +94,10 @@ function render()
     {
         return "<tr" + (r.plotted ? " class='plotted'" : "") + "><td class='num'>" + r.index + "</td><td>" +
             escapeHtml(r.group) + "</td><td>" + escapeHtml(r.signal) + "</td><td>" + escapeHtml(r.unit) +
-            "</td><td>" + (r.plotted ? "yes" : "") + "</td></tr>";
+            "</td><td>" + (r.plotted ? "yes" : "") + "</td>" +
+            "<td class='num clickme' onclick='outliers()'>Outliers</td><td></td><td></td>" +
+            "<td class='num clickme' onclick='outliers(true)'>Differential Outliers</td><td></td><td></td>" +
+            "</tr>";
     }).join("");
     info.textContent = visible.length + " of " + rows.length + " signals" +
         (PP.context.file ? " in " + PP.context.file : "") + ".";
@@ -77,12 +127,15 @@ PP.listSignals().then(function(list)
 document.getElementById("filter").oninput = render;
 document.querySelectorAll("#table th").forEach(function(th)
 {
-    th.onclick = function()
+    if (th.dataset.key)
     {
-        sortAscending = sortKey === th.dataset.key ? !sortAscending : true;
-        sortKey = th.dataset.key;
-        render();
-    };
+        th.onclick = function()
+        {
+            sortAscending = sortKey === th.dataset.key ? !sortAscending : true;
+            sortKey = th.dataset.key;
+            render();
+        };
+    }
 });
 PP.settingsBar(document.getElementById("settings"), [], render);
 </script>
