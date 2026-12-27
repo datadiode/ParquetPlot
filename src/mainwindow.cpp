@@ -1687,7 +1687,7 @@ void MainWindow::openDroppedBrowserFile(const QString &path)
         QMessageBox::critical(this, "Load Browser file", file.errorString());
         return;
     }
-    const QByteArray content = file.readAll();
+    QByteArray content = file.readAll();
     QList<QByteArray> y_variables;
     const auto [begin, end] = firstScriptSection(content);
     if (begin < end)
@@ -1707,6 +1707,9 @@ void MainWindow::openDroppedBrowserFile(const QString &path)
         }
         browser_x_variables.insert(path, x_variable);
     }
+    // Pages built on parquetplot-lib.snippet fetch their data via the WebSocket, as named in the URL query.
+    if (content.contains("parquetplot-lib.snippet"))
+        content.clear();
     browser_files.insert(path, content);
     browser_assignments.remove(path);
 
@@ -1737,7 +1740,7 @@ void MainWindow::assignBrowserVariable(const QString &path, const QString &varia
     QByteArray &content = browser_files[path];
     browser_assignments[path].insert(variable, signal_column_names.value(signal_index));
     // Pages built on parquetplot-lib.snippet fetch their data via the WebSocket, as named in the URL query.
-    if (content.contains("parquetplot-lib.snippet"))
+    if (content.isEmpty())
         return;
     const auto replace = [&content](const QString &name, const QByteArray &value)
     {
@@ -1791,6 +1794,9 @@ void MainWindow::writeBrowserContextScript(QIODevice *socket, const QString &pat
 
 void MainWindow::serveBrowserFile(QIODevice *socket, const QString &path, const QByteArray &request)
 {
+    if (!browser_files.contains(path))
+        openDroppedBrowserFile(path);
+
     socket->write("HTTP/1.0 200 OK\r\n"
                   "Content-Type: text/html; charset=utf-8\r\n");
     QTextStream(socket) << "Set-Cookie: token=" << browser_token << "; Path=/; SameSite=Strict; HttpOnly\r\n";
@@ -1831,7 +1837,10 @@ void MainWindow::serveBrowserFile(QIODevice *socket, const QString &path, const 
     }
     socket->write("\r\n<!DOCTYPE html>\r\n");
     writeBrowserContextScript(socket, path);
-    expandServerSideIncludes(socket, browser_files.value(path), path, 0);
+    QByteArray content = browser_files.value(path);
+    if (content.isEmpty())
+        content = QString("<!--#include file=\"%1\"-->").arg(path).toUtf8();
+    expandServerSideIncludes(socket, content, path, 0);
 }
 
 void MainWindow::startSignalSocketServer()
@@ -1918,7 +1927,7 @@ void MainWindow::startSignalSocketServer()
                                  "Content-Length: " + QByteArray::number(blob.size()) + "\r\n\r\n");
                     socket->write(blob);
                 }
-                else if (browser_files.contains(path))
+                else if (browser_files.contains(path) || QFile::exists(path))
                 {
                     serveBrowserFile(socket, path, request);
                 }

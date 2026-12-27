@@ -3,6 +3,7 @@
 body { font-family: sans-serif; margin: 12px; }
 #info { margin: 8px 0; color: #444; }
 table { border-collapse: collapse; }
+col.hidden { visibility: collapse; }
 th, td { border: 1px solid #ccc; padding: 3px 8px; text-align: left; }
 th { background: #f0f0f0; cursor: pointer; position: sticky; top: 0; }
 td.num { text-align: right; }
@@ -16,6 +17,11 @@ tr.plotted td { font-weight: bold; }
 <div><label>Filter <input id="filter" placeholder="regular expression" style="width:20em"></label></div>
 <div id="info">Requesting signal list from ParquetPlot...</div>
 <table id="table">
+<colgroup>
+<col><col><col><col><col>
+<col><col class='hidden'><col class='hidden'>
+<col><col class='hidden'><col class='hidden'>
+</colgroup>
 <thead><tr>
 <th data-key="index">#</th>
 <th data-key="group">Group</th>
@@ -23,7 +29,8 @@ tr.plotted td { font-weight: bold; }
 <th data-key="unit">Unit</th>
 <th data-key="plotted">Plotted</th>
 <th onclick='outliers()'>Outliers</th><th>Min</th><th>Max</th>
-<th onclick='outliers(true)'>Differential Outliers</th><th>Min</th><th>Max</th>
+<th onclick='outliers(true)'>Outliers &#x2202</th><th>Min</th><th>Max</th>
+<th>FFT</th>
 </tr></thead>
 <tbody></tbody>
 </table>
@@ -45,11 +52,15 @@ function outliers(differential)
 {
     var cell = window.event.target;
     var row = cell.closest("tr");
-    var rows = row.closest("table").rows;
+    var table = row.closest("table");
+    var rows = table.rows;
+    var cols = table.getElementsByTagName("col");
     var rowIndex = row.rowIndex;
     var cellIndex = cell.cellIndex;
     var i = cell.tagName == "TD" ? rowIndex : 1;
     var j = cell.tagName == "TD" ? rowIndex : rows.length - 1;
+    cols[cellIndex + 1].className = "";
+    cols[cellIndex + 2].className = "";
     var next = function()
     {
         if (i <= j)
@@ -77,6 +88,14 @@ function outliers(differential)
     next();
 }
 
+function browse()
+{
+    var anchor = document.activeElement;
+    var row = anchor.closest("tr");
+    var name = [row.cells[1].innerText, row.cells[2].innerText].filter(Boolean).join('|');
+    window.open(anchor.innerText + ".browser?values=" + name);
+}
+
 function render()
 {
     var info = document.getElementById("info");
@@ -96,7 +115,8 @@ function render()
             escapeHtml(r.group) + "</td><td>" + escapeHtml(r.signal) + "</td><td>" + escapeHtml(r.unit) +
             "</td><td>" + (r.plotted ? "yes" : "") + "</td>" +
             "<td class='num clickme' onclick='outliers()'>Outliers</td><td></td><td></td>" +
-            "<td class='num clickme' onclick='outliers(true)'>Differential Outliers</td><td></td><td></td>" +
+            "<td class='num clickme' onclick='outliers(true)'>Outliers &#x2202;</td><td></td><td></td>" +
+            "<td><a href='javascript:browse()'>FFT</a></td>"
             "</tr>";
     }).join("");
     info.textContent = visible.length + " of " + rows.length + " signals" +
