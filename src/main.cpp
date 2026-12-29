@@ -51,6 +51,8 @@
 #include "main.h"
 #include "mainwindow.h"
 
+// #define applicationDirPath() applicationDirPath().assign("C:/Program Files/ParquetPlot") // simulates default installation path for testing purposes
+
 Main::Main()
     : mdiArea(new QMdiArea(this))
 {
@@ -275,6 +277,9 @@ void Main::openBrowser(const QUrl &url)
     QString userDataDir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/Iridium";
     QString applicationDir = QCoreApplication::applicationDirPath();
     QProcess::startDetached(browser, { url.toString(), "--no-default-browser-check",
+                            // Kill remaining Safe Browsing checks – They still talk to Google.
+                            // https://www.linuxcompatible.org/story/ungoogled-chromium-144075591321-released
+                            "--disable-features=SafeBrowsing,SafeBrowsingExtendedReporting",
                             QLatin1String("--user-agent=%1").arg(MainWindow::exclusiveUserAgent()),
                             QLatin1String("--user-data-dir=%1").arg(QDir::toNativeSeparators(userDataDir)),
                             QLatin1String("--load-extension=%1").arg(QDir::toNativeSeparators(applicationDir + "/unique_tabs")) });
