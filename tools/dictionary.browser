@@ -28,9 +28,9 @@ tr.plotted td { font-weight: bold; }
 <th data-key="signal">Signal</th>
 <th data-key="unit">Unit</th>
 <th data-key="plotted">Plotted</th>
-<th onclick='outliers()'>Outliers</th><th>Min</th><th>Max</th>
-<th onclick='outliers(true)'>Outliers &#x2202</th><th>Min</th><th>Max</th>
-<th>FFT</th>
+<th id='Outliers' onclick='outliers()'>Outliers</th><th>Min</th><th>Max</th>
+<th id='Outliers' abbr='&differential=1' onclick='outliers(true)'>Outliers &#x2202</th><th>Min</th><th>Max</th>
+<th id='FFT'>FFT</th>
 </tr></thead>
 <tbody></tbody>
 </table>
@@ -79,7 +79,7 @@ function outliers(differential)
                         prev = next;
                     }
                 }
-                cell.innerHTML = stats.indexOfOutliers(array).length;
+                cell.innerHTML = "<a href='javascript:browse()'>" + stats.indexOfOutliers(array).length + "</a>";
                 cell.nextSibling.innerHTML = Math.min.apply(null, array).toPrecision(6);
                 cell.nextSibling.nextSibling.innerHTML = Math.max.apply(null, array).toPrecision(6);
             }).then(next);
@@ -92,8 +92,10 @@ function browse()
 {
     var anchor = document.activeElement;
     var row = anchor.closest("tr");
+    var table = row.closest("table");
     var name = [row.cells[1].innerText, row.cells[2].innerText].filter(Boolean).join('|');
-    window.open(anchor.innerText + ".browser?values=" + name);
+    var header = table.rows[0].cells[anchor.parentElement.cellIndex];
+    window.open(header.id + ".browser?values=" + name + header.abbr);
 }
 
 function render()

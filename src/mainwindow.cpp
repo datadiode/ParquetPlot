@@ -1839,7 +1839,7 @@ void MainWindow::serveBrowserFile(QIODevice *socket, const QString &path, const 
     writeBrowserContextScript(socket, path);
     QByteArray content = browser_files.value(path);
     if (content.isEmpty())
-        content = QString("<!--#include file=\"%1\"-->").arg(path).toUtf8();
+        content = QString("<!--#include file=\"%1\"-->").arg(QUrl::toPercentEncoding(path, "/")).toUtf8();
     expandServerSideIncludes(socket, content, path, 0);
 }
 

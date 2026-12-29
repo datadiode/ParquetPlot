@@ -1,0 +1,102 @@
+<script>
+var times = ["x"];
+var values = ["y"];
+</script>
+<script src="https://unpkg.com/plotly.js-dist-min@2.18.2/plotly.min.js"></script>
+<script src="https://unpkg.com/stats-analysis@2.0.0/dist/stats.js"></script>
+<title>Outliers</title>
+
+<!--#include file="parquetplot-lib.snippet" -->
+
+<script>
+function update()
+{
+    if (!PP.isAssigned(values))
+    {
+        document.body.innerHTML = "No signal assigned yet. Drag a legend item onto 'values' in ParquetPlot, then double-click the Outliers.browser node.";
+        return;
+    }
+
+    document.getElementById("of").insertAdjacentText("beforeEnd", PP.signalName("values"));
+    
+    var s = PP.series(times, values);
+
+    var trace = {
+        x: s.x,
+        y: s.y,
+        type: 'scatter'
+    }
+
+    var layout = {
+        xaxis: {
+            tickvals: [],
+            ticktext: []
+        },
+        showlegend: false,
+        margin: {
+            l: 50,
+            r: 50,
+            b: 50,
+            t: 10,
+        },
+        shapes: []
+    };
+
+    for (var tick = s.x[0]; tick <= s.x[s.x.length - 1]; tick += 50000)
+    {
+        layout.xaxis.tickvals.push(tick);
+        layout.xaxis.ticktext.push(PP.formatX(tick));
+    }
+
+    if (location.search.includes("&differential=1"))
+    {
+        document.getElementById("of").insertAdjacentText("beforeEnd", " (differential)");
+        var prev = s.y[0];
+        for (var k = 0; k < s.y.length; ++k)
+        {
+            var next = s.y[k];
+            s.y[k] -= prev;
+            prev = next;
+        }
+    }
+
+    var ymin = Math.min.apply(null, s.y);
+    var ymax = Math.max.apply(null, s.y);
+    var yext = (ymax - ymin) * 0.05;
+
+    var outliers = stats.indexOfOutliers(s.y);
+    for (var index of outliers)
+    {
+        var x = s.x[0] + (s.x[1] - s.x[0]) * index;
+        layout.shapes.push({
+            type: 'line',
+            x0: x,
+            y0: ymin - yext,
+            x1: x,
+            y1: ymax + yext,
+            line: {
+                color: 'red',
+                dash:'dot'
+            }
+        });
+    }
+
+    var data = [trace];
+
+    Plotly.newPlot("plot", data, layout);
+}
+
+window.onload = function()
+{
+    PP.loadQueryVariables(["values"]).catch(function(error)
+    {
+        document.body.innerHTML = error.message;
+    }).then(function()
+    {
+        update();
+    });
+};
+</script>
+
+<h2 id='of'>Outliers of </h2>
+<div id='plot'></div>
